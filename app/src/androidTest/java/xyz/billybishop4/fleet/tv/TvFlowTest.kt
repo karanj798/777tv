@@ -40,9 +40,9 @@ class TvFlowTest:NativeTestBase(){
         await{!device.executeShellCommand("dumpsys input_method").contains("mInputShown=true")}
         device.waitForIdle()
         sendRemoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        await{tagged("stream:Fixture GDrive")?.isShown==true && ui{!a.model.streamsBusy}}
+        await{tagged("stream:Fixture Streams")?.isShown==true && ui{!a.model.streamsBusy}}
         assertNull(find("Choose stream"))
-        ui{a.window.decorView.findTag("stream:Fixture GDrive")!!.performClick()}
+        ui{a.window.decorView.findTag("stream:Fixture Streams")!!.performClick()}
         if(waitForPlayback)playing()
     }
     private fun addFixture(p:Provider=fixture()){ui{a.model.saveProvider(p);a.model.showProfiles()};await{find(p.name)!=null}}
@@ -58,7 +58,7 @@ class TvFlowTest:NativeTestBase(){
     @Test fun searchAndSeriesEpisodeNavigation(){
         field("Search movies and shows","Fleet");await{ui{a.model.results.any{it.type=="series"}}};await{tagged("title:series/tt0000002")?.isShown==true};ui{a.window.decorView.findTag("search-results")!!.findTag("title:series/tt0000002")!!.performClick()}
         await{tagged("episode:tt0000002:1:2")!=null};ui{a.window.decorView.findTag("episode:tt0000002:1:2")!!.performClick()}
-        await{tagged("stream:Fixture GDrive")!=null && ui{a.model.route is Route.Detail && a.model.selectedEpisode?.id=="tt0000002:1:2" && !a.model.streamsBusy}}
+        await{tagged("stream:Fixture Streams")!=null && ui{a.model.route is Route.Detail && a.model.selectedEpisode?.id=="tt0000002:1:2" && !a.model.streamsBusy}}
         assertNull(player())
         back();await{tagged("field:Search movies and shows")!=null && ui{a.model.route==Route.Browse(Section.SEARCH)}};assertEquals("Fleet",ui{(a.window.decorView.findTag("field:Search movies and shows")as EditText).text.toString()})
         field("Search movies and shows","");await{firstMovieCard()!=null}

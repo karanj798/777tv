@@ -199,8 +199,8 @@ Fleet theme and the two main sections. IPTV profiles support add/edit/default/de
 ## Current 0.10.0 review
 
 The current build uses direct Stremio add-ons for on-demand content. Cinemeta
-provides the default catalog/search/details and the supplied GDrive manifest
-provides stream links. Earlier Frame session, conversion and fallback behavior
+provides the default catalog/search/details and a private stream add-on
+manifest provides stream links. Earlier Frame session, conversion and fallback behavior
 described in the historical sections below has been removed.
 
 | Customer friction or correctness finding | Current behavior |
@@ -209,7 +209,7 @@ described in the historical sections below has been removed.
 | Search entry was hard to find or focus returned to a poster. | A dedicated native input remains visible, supports the TV keyboard and explicit Search/Enter, and receives focus from the Search tab or Up from the first content row. Pending focus cannot override newer input. |
 | The on-demand panel was too tall and source cards used too much space. | A single slim bottom strip holds transport, scrubber and track/settings controls. Movie/show/episode context sits above a compact horizontal stream row. |
 | Old Original/Compatible labels belonged to the Frame app. | Sources come directly from enabled add-ons. Rows show add-on, quality, supplied size and format; long-press shows full details. No conversion modes remain. |
-| People need to install and manage other add-ons. | Settings → On demand → Manage add-ons accepts HTTP(S)/Stremio manifest URLs and offers enable, disable, refresh and confirmed removal/reset. GDrive and Cinemeta are installed by default. |
+| People need to install and manage other add-ons. | Settings → On demand → Manage add-ons accepts HTTP(S)/Stremio manifest URLs and offers enable, disable, refresh and confirmed removal/reset. Cinemeta and a private stream add-on are installed by default. |
 | Several configurations could share one add-on ID/name. | The complete configured manifest URL identifies an installation; safe numbered labels distinguish same-name configurations. URL paths/query strings remain intact and encrypted. |
 | Installing one URL while typing another could erase the new draft. | An operation snapshots its submitted URL and clears only that unchanged draft after success. Newer input and its focus survive. |
 | Empty results mixed with failed requests looked like a successful empty library. | Empty-plus-failure results show actionable errors. Working partial results stay available. Missing catalog/search/metadata/stream capabilities link directly to Manage add-ons. |
@@ -256,8 +256,8 @@ navigation. These are software-rendered emulator samples, not a measured speedup
 or a physical-TV frame-rate claim. The sample predates only the tested request-header
 setup correction; its scrolling/tuning code is unchanged.
 
-The exact GDrive manifest and a Cinemeta search returned HTTP 200. A sample GDrive
-source returned a 1,024-byte HTTP 206 range with a Matroska header. That checks the
+The exact private stream manifest and a Cinemeta search returned HTTP 200. A sample
+stream source returned a 1,024-byte HTTP 206 range with a Matroska header. That checks the
 live HTTP path; native decode scenarios use generated media and do not prove every
 production stream or codec. Source archives retain the native libraries' corresponding
 source and omit credentials, signing keys and prebuilt binaries.

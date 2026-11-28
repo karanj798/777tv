@@ -208,7 +208,7 @@ class BrowseNavigationTest:NativeTestBase() {
         assertNotNull(shownTag("title:movie/tt0000001",within="shelf:Popular · Movies"))
         android.os.SystemClock.sleep(200);screenshot("search-home")
         activateTag("title:movie/tt0000001",within="shelf:Popular · Movies")
-        await { shownTag("stream:Fixture GDrive")!=null && ui { a.model.route is Route.Detail && !a.model.busy && !a.model.streamsBusy } }
+        await { shownTag("stream:Fixture Streams")!=null && ui { a.model.route is Route.Detail && !a.model.busy && !a.model.streamsBusy } }
         assertNull(find("Choose stream"));assertNull(find("Resume · choose stream"));assertNull(ui { a.activePlayer })
         screenshot("browse-title-details")
     }
@@ -260,8 +260,8 @@ class BrowseNavigationTest:NativeTestBase() {
         screenshot("movie-inline-stream-error")
         runBlocking { Http().text("http://10.0.2.2:8878/__control?fail_streams=0") }
         click("Retry streams")
-        await { shownTag("stream:Fixture GDrive")!=null && ui {
-            a.model.route is Route.Detail && !a.model.streamsBusy && a.model.streamsError==null && a.currentFocus?.tag=="stream:Fixture GDrive"
+        await { shownTag("stream:Fixture Streams")!=null && ui {
+            a.model.route is Route.Detail && !a.model.streamsBusy && a.model.streamsError==null && a.currentFocus?.tag=="stream:Fixture Streams"
         } }
         assertNull(find("Retry streams"));assertNull(ui { a.activePlayer })
     }
@@ -276,7 +276,7 @@ class BrowseNavigationTest:NativeTestBase() {
         await { shownTag("episode:"+episode.id)!=null && ui { !a.model.busy } }
         runBlocking { Http().text("http://10.0.2.2:8878/__control?slow_streams=0") }
         activateTag("episode:"+episode.id)
-        await { shownTag("stream:Fixture GDrive")!=null && ui {
+        await { shownTag("stream:Fixture Streams")!=null && ui {
             a.model.route is Route.Detail && a.model.selectedEpisode?.id==episode.id && !a.model.streamsBusy && a.model.streams.size==2
         } }
         val expected=ui { a.model.streams.map { it.identity } }
@@ -302,7 +302,7 @@ class BrowseNavigationTest:NativeTestBase() {
         assertFalse(ui { season.isFocusable });assertFalse(ui { season.isClickable })
         await { ui { a.currentFocus?.tag=="episode:tt0000002:1:1" } }
         sendRemoteKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
-        await { tagged("stream:Fixture GDrive")?.isShown==true && ui { !a.model.busy } }
+        await { tagged("stream:Fixture Streams")?.isShown==true && ui { !a.model.busy } }
         assertTrue(ui { a.model.route is Route.Detail });assertEquals("tt0000002:1:1",ui { a.model.selectedEpisode?.id });assertNull(ui { a.activePlayer })
         assertTrue(ui { (a.window.decorView.findTag("source-context") as TextView).text.startsWith("Season 1 · Episode 1") })
         screenshot("browse-stream-choice")
@@ -318,7 +318,7 @@ class BrowseNavigationTest:NativeTestBase() {
         assertFalse(ui { streams.isShown });assertNull(find("Hold OK for stream details"))
         runBlocking { Http().text("http://10.0.2.2:8878/__control?emptyStreams=0") }
         click("Refresh streams")
-        await { ui { streams.adapter!!.itemCount==2 && a.currentFocus?.tag=="stream:Fixture GDrive" } }
+        await { ui { streams.adapter!!.itemCount==2 && a.currentFocus?.tag=="stream:Fixture Streams" } }
         assertTrue(ui { streams.isShown });assertNull(ui { a.activePlayer })
         runBlocking { Http().text("http://10.0.2.2:8878/__control?emptyStreams=1") }
         ui { a.model.open(Route.Detail(Title("browse-no-streams","No links fixture"))) }
@@ -326,7 +326,7 @@ class BrowseNavigationTest:NativeTestBase() {
         assertNull(find("Choose stream"));assertNull(ui { a.activePlayer })
         runBlocking { Http().text("http://10.0.2.2:8878/__control?emptyStreams=0") }
         click("Refresh streams")
-        await { shownTag("stream:Fixture GDrive")!=null && ui { a.model.route is Route.Detail && !a.model.streamsBusy && a.currentFocus?.tag=="stream:Fixture GDrive" } }
+        await { shownTag("stream:Fixture Streams")!=null && ui { a.model.route is Route.Detail && !a.model.streamsBusy && a.currentFocus?.tag=="stream:Fixture Streams" } }
         assertNull(ui { a.activePlayer })
     }
     @Test fun searchWithoutCatalogCapabilityOpensManagementAndDefaultsRestoreBrowsing() {
@@ -386,7 +386,7 @@ class BrowseNavigationTest:NativeTestBase() {
         await { ui { a.model.route==Route.Addons } }
         ui { a.model.resetAddons() }
         sendRemoteKey(android.view.KeyEvent.KEYCODE_BACK)
-        await { shownTag("stream:Fixture GDrive")!=null && ui { a.model.route is Route.Sources && !a.model.busy } }
+        await { shownTag("stream:Fixture Streams")!=null && ui { a.model.route is Route.Sources && !a.model.busy } }
         assertNull(find("Manage add-ons"));assertNull(ui { a.activePlayer })
     }
     @Test fun unreadableAddonStorageOffersManagementFromSearchAndSources() {
@@ -431,7 +431,7 @@ class BrowseNavigationTest:NativeTestBase() {
         val target="title:movie/browse-saved-1"
         await { tagged(target)?.isShown==true }
         activateTag(target)
-        await { shownTag("stream:Fixture GDrive")!=null && renderedScreen("movie-details",Route.Detail(titles[1])) && ui { !a.model.streamsBusy } }
+        await { shownTag("stream:Fixture Streams")!=null && renderedScreen("movie-details",Route.Detail(titles[1])) && ui { !a.model.streamsBusy } }
         sendRemoteKey(android.view.KeyEvent.KEYCODE_BACK)
         await { ui { a.model.route==Route.Browse(Section.SEARCH) && a.currentFocus?.tag==target } }
         val restored=tagged("shelf:My list") as ShelfCard
@@ -492,7 +492,7 @@ class BrowseNavigationTest:NativeTestBase() {
     }
     @Test fun searchTabFromSourcesAndDirectionalNavigationReachTheSearchField() {
         ui { a.model.open(Route.Sources(Title("tt0000001","Fleet Test Movie"))) }
-        await { tagged("stream:Fixture GDrive")?.isShown==true && ui { !a.model.busy } }
+        await { tagged("stream:Fixture Streams")?.isShown==true && ui { !a.model.busy } }
         activateTag("navigation:On-Demand")
         await { ui { a.model.route==Route.Browse(Section.SEARCH) && a.currentFocus?.tag=="field:Search movies and shows" } }
         sendRemoteKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
@@ -500,7 +500,7 @@ class BrowseNavigationTest:NativeTestBase() {
         sendRemoteKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
         await { ui { a.currentFocus?.tag=="field:Search movies and shows" } }
         activateTag("title:movie/tt0000001",within="shelf:Popular · Movies")
-        await { shownTag("movie-details")!=null && shownTag("stream:Fixture GDrive")!=null && ui { a.model.route is Route.Detail && !a.model.streamsBusy } }
+        await { shownTag("movie-details")!=null && shownTag("stream:Fixture Streams")!=null && ui { a.model.route is Route.Detail && !a.model.streamsBusy } }
         sendRemoteKey(android.view.KeyEvent.KEYCODE_BACK)
         await { ui { a.currentFocus?.tag=="title:movie/tt0000001" } }
         sendRemoteKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
@@ -550,7 +550,7 @@ class BrowseNavigationTest:NativeTestBase() {
     private fun control(value:String)=runBlocking { Http().text("http://10.0.2.2:8878/__control?$value") }
     private fun resourceCalls(resource:String,id:String)=JSONObject(runBlocking { Http().text("http://10.0.2.2:8878/__state") }).getJSONObject(resource+"_requests").optInt(id)
     private fun awaitEpisodeStreams(episode:Episode) {
-        await { shownTag("series-details")!=null && shownTag("stream:Fixture GDrive")!=null && ui {
+        await { shownTag("series-details")!=null && shownTag("stream:Fixture Streams")!=null && ui {
             a.model.route is Route.Detail && a.model.selectedEpisode?.id==episode.id && !a.model.busy && !a.model.streamsBusy &&
                 a.model.streams.isNotEmpty() && a.model.streams.all { it.url.contains("episode="+episode.id) }
         } }
@@ -851,7 +851,7 @@ class BrowseNavigationTest:NativeTestBase() {
         assertEquals(header,rectangle("series-header"));assertEquals(viewport,ui { tagged("stream-viewport")!!.height })
         control("slow_streams=0&fail_streams=0")
         click("Retry streams");awaitEpisodeStreams(second)
-        await { ui { a.currentFocus?.tag=="stream:Fixture GDrive" } }
+        await { ui { a.currentFocus?.tag=="stream:Fixture Streams" } }
         val metadataFocus=ui { (a.currentFocus?.parent as? View)?.tag }
         val currentLinks=ui { a.model.streams }
         control("updated_episodes=1")
@@ -884,12 +884,12 @@ class BrowseNavigationTest:NativeTestBase() {
         await { ui { home.adapter?.itemCount==5 && !home.hasPendingAdapterUpdates() } }
         ui { home.scrollToPosition(0) }
         activateTag("title:"+series.key,within="shelf:Continue watching")
-        await { shownTag("series-details")!=null && shownTag("stream:Fixture GDrive")!=null && ui {
+        await { shownTag("series-details")!=null && shownTag("stream:Fixture Streams")!=null && ui {
             a.model.route is Route.Detail && a.model.selectedEpisode?.id==episode.id && !a.model.busy && !a.model.streamsBusy && a.model.error!=null
         } }
         assertEquals(episode.description,ui { (a.window.decorView.findTag("episode-description") as TextView).text.toString() })
         assertEquals(episode.description,ui { Store(a).progress().first().episode?.description })
-        activateTag("stream:Fixture GDrive",within="stream-choices")
+        activateTag("stream:Fixture Streams",within="stream-choices")
         await { ui { (a.model.route as? Route.Player)?.watch?.episode?.id==episode.id && a.activePlayer!=null } }
         playing()
         assertEquals(episode.description,ui { (a.model.route as Route.Player).watch.episode?.description })
@@ -937,7 +937,7 @@ class BrowseNavigationTest:NativeTestBase() {
         val large=headline(0);val small=headline(1)
         assertTrue(large.contains("2160p") && large.contains("55.5 GB") && large.contains("HEVC"))
         assertTrue(small.contains("1080p") && small.contains("8.2 GB") && small.contains("H.264"))
-        assertNotEquals(large,small);assertTrue(large.startsWith("Fixture GDrive"));assertTrue(small.startsWith("Fixture GDrive"))
+        assertNotEquals(large,small);assertTrue(large.startsWith("Fixture Streams"));assertTrue(small.startsWith("Fixture Streams"))
         assertTrue(ui { descendants(streams.getChildAt(0)).filterIsInstance<TextView>().any { it.text.contains("TrueHD Atmos") && it.text.contains("English") } })
         assertNotNull(find("Hold OK for stream details"))
         val primary=ui { (streams.getChildAt(0) as ViewGroup).getChildAt(0) }
@@ -945,7 +945,7 @@ class BrowseNavigationTest:NativeTestBase() {
         device.executeShellCommand("input keyevent --longpress 23")
         await { device.findObject(androidx.test.uiautomator.By.text("Stream details"))!=null }
         assertNotNull(device.findObject(androidx.test.uiautomator.By.textContains("TrueHD Atmos")))
-        assertNotNull(device.findObject(androidx.test.uiautomator.By.textContains("Fixture GDrive")))
+        assertNotNull(device.findObject(androidx.test.uiautomator.By.textContains("Fixture Streams")))
         assertTrue(ui { a.model.route is Route.Sources });assertNull(ui { a.activePlayer })
         click("Done");await { ui { a.hasWindowFocus() && a.currentFocus===primary } }
         val second=ui { (streams.getChildAt(1) as ViewGroup).getChildAt(0) }

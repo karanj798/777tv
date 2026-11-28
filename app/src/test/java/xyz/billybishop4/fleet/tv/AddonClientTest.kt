@@ -42,8 +42,14 @@ class AddonClientTest {
             try { addonManifestUrl(invalid); fail("Accepted invalid manifest URL") } catch (_: UserMessage) {}
         }
         val defaults = defaultAddons()
-        assertEquals(listOf("com.linvo.cinemeta", "billybishop.gdrive"), defaults.map { it.id })
-        assertEquals("https://gdrive.billybishop4-workers.xyz/gdrive/manifest.json", defaults.last().manifestUrl)
+        assertEquals(listOf("com.linvo.cinemeta", "fleet.streams"), defaults.map { it.id })
+        val streamUrl = defaults.last().manifestUrl
+        assertTrue(streamUrl.startsWith("https://") && streamUrl.endsWith("/manifest.json"))
+        // The default stream endpoint is private and is never written out in
+        // this repository; pin the assembled address by digest, not literal.
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(streamUrl.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+        assertEquals("cf3967de136ba45af29744d9d3bff3312e049075036659dd059b5a08e912443d", digest)
         assertTrue(defaults.all { it.enabled && it.manifest.isNotBlank() && Addon.fromJson(it.json()) == it })
     }
 

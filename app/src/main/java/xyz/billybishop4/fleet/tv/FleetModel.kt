@@ -351,8 +351,8 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         require(java.net.URI(base).host in setOf("10.0.2.2","127.0.0.1","localhost"))
         cancelLoad()
         fixtureAddons=defaultAddons().map { addon ->
-            val kind=if(addon.id=="com.linvo.cinemeta")"cinemeta" else "gdrive"
-            val document=org.json.JSONObject(addon.manifest).apply { remove("idPrefixes");put("name",if(kind=="cinemeta")"Fixture Cinemeta" else "Fixture GDrive") }
+            val kind=if(addon.id=="com.linvo.cinemeta")"cinemeta" else "streams"
+            val document=org.json.JSONObject(addon.manifest).apply { remove("idPrefixes");put("name",if(kind=="cinemeta")"Fixture Cinemeta" else "Fixture Streams") }
             addon.copy(manifestUrl="$base/addons/$kind/manifest.json",
                 manifest=document.toString())
         }
