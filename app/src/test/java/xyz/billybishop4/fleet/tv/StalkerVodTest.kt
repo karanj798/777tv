@@ -24,6 +24,36 @@ class StalkerVodTest {
         assertEquals("Category 9", categories[2].title)
     }
 
+    @Test fun categoriesDropPseudoAllRows() {
+        val rows = JSONArray("""[
+            {"id":"*","title":"All"},
+            {"id":"0","title":"All"},
+            {"id":"*","title":"Everything"},
+            {"id":"0","title":"Everything"},
+            {"id":"5","title":" all "},
+            {"id":"6","name":"ALL"},
+            {"id":"3","title":"Action"},
+            {"id":"8","title":"All Movies"},
+            {"id":"9","title":"Smallville"}
+        ]""")
+        val categories = parseVodCategories(rows, dropPseudoAll = true)
+        // Wildcard ids and bare-"All" titles are gone; real categories whose
+        // names merely contain "all" survive.
+        assertEquals(listOf("3", "8", "9"), categories.map { it.id })
+    }
+
+    @Test fun genresParseKeepsPortalRowsUntouched() {
+        // The genres call site parses without dropPseudoAll: VodScreen adds
+        // its own scoped "All genres" entry and strips fetched "*" rows, so
+        // the parse itself must not change genre behavior.
+        val rows = JSONArray("""[
+            {"id":"*","title":"All"},
+            {"id":"0","title":"All"},
+            {"id":"11","title":"Comedy"}
+        ]""")
+        assertEquals(listOf("*", "0", "11"), parseVodCategories(rows).map { it.id })
+    }
+
     @Test fun genresParseEnvelopeRows() {
         val envelope = JSONObject("""{"data":[{"id":"11","title":"Comedy"},{"id":"12","name":"Thriller"}]}""")
         val genres = parseVodCategories(envelope)
