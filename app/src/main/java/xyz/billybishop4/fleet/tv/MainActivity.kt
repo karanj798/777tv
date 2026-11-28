@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var loading: ProgressBar
     private lateinit var errorRow:LinearLayout
     private lateinit var live: Button
+    private lateinit var vod: Button
     private lateinit var search: Button
     private lateinit var settings: Button
     private var screen: NativeScreen? = null
@@ -140,8 +141,9 @@ class MainActivity : ComponentActivity() {
                 addState(intArrayOf(), round(android.graphics.Color.TRANSPARENT))
             }
         }
-        live = tab("Live TV", Section.LIVE); search = tab("On-Demand", Section.SEARCH)
+        live = tab("Live TV", Section.LIVE); vod = tab("VOD", Section.VOD); search = tab("On-Demand", Section.SEARCH)
         tabs.addView(live, LinearLayout.LayoutParams(dp(112), dp(42)).apply { marginEnd=dp(6) })
+        tabs.addView(vod, LinearLayout.LayoutParams(dp(84), dp(42)).apply { marginEnd=dp(6) })
         tabs.addView(search, LinearLayout.LayoutParams(dp(132), dp(42)))
         bar.addView(tabs, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         settings = action("Settings") { model.open(Route.Settings) }.quiet()
@@ -297,7 +299,7 @@ class MainActivity : ComponentActivity() {
         }
         if(changed)closePlayback()
         chrome.visibility = if(inlineFullscreen)View.GONE else View.VISIBLE
-        live.isSelected = model.section == Section.LIVE; search.isSelected = model.section == Section.SEARCH
+        live.isSelected = model.section == Section.LIVE; vod.isSelected = model.section == Section.VOD; search.isSelected = model.section == Section.SEARCH
         settings.visibility = if (route == Route.Settings) View.INVISIBLE else View.VISIBLE
         val localFeedback=route is Route.Channels || route is Route.Vod || route==Route.Settings || route==Route.Addons || route==Route.AddProvider || route is Route.EditProvider
         error.text = model.error.orEmpty();errorRow.visibility=if(!localFeedback && model.error!=null)View.VISIBLE else View.GONE
