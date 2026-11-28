@@ -130,3 +130,23 @@ APK: manual pipeline, classes3.dex swapped into the previous .dev build
 Gradle ground truth 11,812 → 11,869 defined with the only "missing"
 entry a D8 synthetic lambda whose host moved with the rows() refactor
 (Session → StalkerKt), R classes 151/151, same persistent keystore.
+
+## Amendment (2026-11-28): "All" category removed
+
+Karan reported the VOD categories list shows an "All" category and
+selecting it tries to fetch the portal's whole catalog, which fails.
+The portal's get_categories response itself carries the pseudo row —
+VodScreen never synthesized one for categories — and parseVodCategories
+passed it through. Fix on feature/vod-remove-all-category:
+parseVodCategories gains a dropPseudoAll flag (passed only by
+vodCategories) and drops rows whose id is "*"/"0" or whose title,
+trimmed and case-insensitive, equals "all" (isVodPseudoAllCategory);
+real categories merely containing "all" ("All Movies", "Smallville")
+are kept. Genres deliberately unchanged: VodScreen synthesizes its own
+scoped "All genres" entry (id "*") at the UI layer and strips fetched
+"*" rows — that pseudo-entry fetches within one category, not the whole
+catalog, so it does not have the problem; portal genre rows still parse
+exactly as before. Tests: StalkerVodTest 14/14 (two new: pseudo-All rows
+dropped for categories, genre parse untouched); rest of the pure cluster
+at baseline. Manual TV check for Karan: open VOD — the categories list
+should start with a real category, no "All".

@@ -130,7 +130,10 @@ class StalkerClient(
             headers = mapOf("User-Agent" to agent, "Referer" to address.referer), live = true, provider = provider, channel = current)
     }
     suspend fun vodCategories(provider: Provider): List<VodCategory> = session(provider) {
-        parseVodCategories(call("vod", "get_categories"))
+        // dropPseudoAll: the portal's "All" row is a whole-catalog wildcard
+        // that cannot be fetched; genres keep the raw parse (VodScreen adds
+        // its own scoped "All genres" entry instead).
+        parseVodCategories(call("vod", "get_categories"), dropPseudoAll = true)
     }
     suspend fun vodGenres(provider: Provider, categoryId: String): List<VodCategory> = session(provider) {
         parseVodCategories(call("vod", "get_genres_by_category", mapOf("cat_id" to categoryId)))
@@ -301,10 +304,23 @@ internal fun stalkerRows(value: Any): List<JSONObject> = when (value) {
     else -> emptyList()
 }
 
+/**
+ * The portal's pseudo "All" VOD category: a wildcard row (id "*"/"0", or a
+ * row titled just "All") that stands for the whole catalog. Selecting it
+ * makes the portal try to serve every movie at once, which fails, so the
+ * categories parse drops it. A real category whose title merely contains
+ * "all" ("All Movies", "Smallville") is kept — the title must equal "all".
+ */
+internal fun isVodPseudoAllCategory(id: String, title: String): Boolean =
+    id == "*" || id == "0" || title.trim().equals("all", ignoreCase = true)
+
 /** Portal VOD categories and genres share the {id, title} row shape. */
-internal fun parseVodCategories(value: Any): List<VodCategory> = stalkerRows(value).mapNotNull { j ->
+internal fun parseVodCategories(value: Any, dropPseudoAll: Boolean = false): List<VodCategory> = stalkerRows(value).mapNotNull { j ->
     val id = j.optString("id")
-    if (id.isBlank()) null else VodCategory(id, j.optString("title").ifBlank { j.optString("name") }.ifBlank { "Category $id" })
+    if (id.isBlank()) null else {
+        val title = j.optString("title").ifBlank { j.optString("name") }.ifBlank { "Category $id" }
+        if (dropPseudoAll && isVodPseudoAllCategory(id, title)) null else VodCategory(id, title)
+    }
 }.distinctBy { it.id }
 
 /** Parses one get_ordered_list page of portal VOD movies; rows without an id or play command are unusable and dropped. */
