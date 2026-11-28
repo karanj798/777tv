@@ -5,17 +5,24 @@ import android.os.Bundle
 import android.os.Parcelable
 import android.view.*
 import android.widget.*
+import android.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /**
- * Portal VOD (movies) for one Stalker provider: categories and genres on the
- * left, a poster grid in the middle, and a detail pane whose Play hands the
- * resolved Watch to the shared player. The screen loads through the
- * repository itself; paging appends as the grid nears its end. Browse state
- * (category, genre, loaded pages, selection, grid scroll) is saved so
- * returning from the player lands where the user left off.
+ * Portal VOD for one Stalker provider: categories and genres on the left, a
+ * poster grid in the middle, and a detail pane whose Play hands the
+ * resolved Watch to the shared player. The grid mixes movies and shows the
+ * way the portal's own list does; selecting a show walks the portal's
+ * drill-down (season, then episode, then file — or a flat episode list
+ * when the row carries one) before anything plays. The screen loads
+ * through the repository itself; paging appends as the grid nears its end
+ * and known page counts are prefetched ahead in the background. Browse
+ * state (category, genre, loaded pages, selection, grid scroll) is saved
+ * so returning from the player lands where the user left off.
  */
 internal class VodScreen(private val a: MainActivity, private val provider: Provider) : NativeScreen {
     private val m = a.model
@@ -38,10 +45,12 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private val detailDescription = a.text("", 13f)
     private val detailHint = a.text("Select a movie to see details. Press OK again to play.", 13f, MUTED)
     private val playError = a.text("", 12f, 0xFFFFC4C4.toInt()).apply { visibility = View.GONE }
-    private val play = a.action("Play", "Play movie", prominent = true) { selectedMovie?.let(::playMovie) }.apply { visibility = View.GONE }
+    private val play = a.action("Play", "Play movie", prominent = true) { selectedMovie?.let(::startPlayback) }.apply { visibility = View.GONE }
     private var closed = false
     private var browseJob: Job? = null
     private var playJob: Job? = null
+    private var prefetchJob: Job? = null
+    private var pickerDialog: AlertDialog? = null
     private var generation = 0
     private var selectedCategory: VodCategory? = null
     private var selectedGenreId = "*"
@@ -78,9 +87,18 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private val movieAdapter = NativeAdapter<VodMovie>({ it.id }, { parent, _ ->
         PosterCard(parent.context, a.artwork, m, 120, false)
     }, { v, movie, _ ->
-        (v as PosterCard).bind(movie.asTitle()) { title ->
-            byKey[title.key]?.let { if (it.id == selectedMovie?.id) playMovie(it) else selectMovie(it) }
+        val card = v as PosterCard
+        card.bind(movie.asTitle()) { title ->
+            byKey[title.key]?.let { if (it.id == selectedMovie?.id) startPlayback(it) else selectMovie(it) }
         }
+        // Shows are marked in the grid with a small tag under the name; the
+        // tag view is created once per card and recycled with it. It stays
+        // in the layout (invisible) for movies so every card in a grid row
+        // keeps the same height.
+        val tag = (0 until card.childCount).map { card.getChildAt(it) }.firstOrNull { it.tag == "vod-series-tag" } as? TextView
+        val label = tag ?: a.text("SERIES", 10f, MUTED, bold = true).apply { this.tag = "vod-series-tag" }
+        if (label.parent == null) card.addView(label)
+        label.visibility = if (movie.isSeries) View.VISIBLE else View.INVISIBLE
     }, recycle = { (it as PosterCard).release() })
 
     init {
@@ -171,19 +189,49 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             it.isSelected = it.tag == "vod-category:${category.id}"
         }
         val g = ++generation
+        // Genres and page 1 load side by side over the client's shared
+        // session (one login for the whole switch): the grid renders the
+        // moment page 1 lands, and the genre row fills in when its own
+        // call returns, so a slow genres call never holds up the posters.
+        prefetchJob?.cancel()
+        loadId++; loadingPage = false
+        movies.clear(); byKey.clear(); page = 0; total = 0; pageSize = 0; lastPageCount = 0; genresFailed = false
+        movieAdapter.submitList(emptyList())
+        selectMovie(null)
+        showEmpty("Loading movies…", busy = true); status.text = "Loading…"
         browseJob?.cancel(); browseJob = a.lifecycleScope.launch {
-            var failed = false
-            val fetched = try { m.repository.vodGenres(provider, category.id) } catch (e: CancellationException) { throw e } catch (_: Exception) { failed = true; emptyList() }
+            val genresResult = async {
+                try { m.repository.vodGenres(provider, category) to false }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { emptyList<VodCategory>() to true }
+            }
+            try {
+                val first = m.repository.vodMovies(provider, category.id, "*", 1)
+                ensureActive(); if (closed || g != generation) return@launch
+                applyPage(first, 1)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (!closed && g == generation) {
+                    status.text = ""
+                    showEmpty("Couldn't load movies", (e as? UserMessage)?.message ?: "Check the provider or try again.", "Try again") { selectCategory(category, restore) }
+                }
+                return@launch
+            }
+            val (fetched, failed) = genresResult.await()
             ensureActive(); if (closed || g != generation) return@launch
             genresFailed = failed
             val all = listOf(VodCategory("*", "All genres")) + fetched.filter { it.id != "*" }
-            if (restore) restoredGenreId?.takeIf { id -> all.any { it.id == id } }?.let { selectedGenreId = it }
             genreAdapter.submitList(all)
+            if (failed && movies.isNotEmpty()) status.text = "Genres couldn't load · ${status.text}"
             if (restore) {
+                val wantedGenre = restoredGenreId
                 val pages = restoredPages; val movieId = restoredMovieId; val gridState = restoredGridState
                 restoredCategoryId = null; restoredGenreId = null; restoredMovieId = null; restoredGridState = null; restoredPages = 1
+                if (wantedGenre != null && wantedGenre != "*" && all.any { it.id == wantedGenre }) selectedGenreId = wantedGenre
+                // Page 1 above came from this same fetch or the page cache;
+                // restorePages re-reads it from the cache, no new portal call.
                 restorePages(g, pages, movieId, gridState)
-            } else loadFirstPage(g)
+            }
         }
     }
     private fun selectGenre(genre: VodCategory) {
@@ -197,6 +245,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private fun loadFirstPage(g: Int) {
         // Invalidate any in-flight page load so its completion cannot clear
         // the new load's flag or append stale rows.
+        prefetchJob?.cancel()
         loadId++; loadingPage = false
         movies.clear(); byKey.clear(); page = 0; total = 0; lastPageCount = 0
         movieAdapter.submitList(emptyList())
@@ -206,6 +255,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     /** Reloads pages 1..upto in one job after a state restore, then re-applies scroll and selection. */
     private fun restorePages(g: Int, upto: Int, movieId: String?, gridState: Parcelable?) {
         val category = selectedCategory ?: return
+        prefetchJob?.cancel()
         loadId++; loadingPage = false
         movies.clear(); byKey.clear(); page = 0; total = 0; lastPageCount = 0
         movieAdapter.submitList(emptyList())
@@ -219,9 +269,10 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
                 for (n in 1..upto.coerceIn(1, 50)) {
                     val result = m.repository.vodMovies(provider, category.id, selectedGenreId, n)
                     ensureActive(); if (closed || g != generation) return@launch
-                    applyPage(result, n)
+                    applyPage(result, n, armPrefetch = false)
                     if (result.movies.isEmpty()) break
                 }
+                armPrefetch()
                 gridState?.let { grid.layoutManager?.onRestoreInstanceState(it) }
                 movieId?.let { wanted -> movies.firstOrNull { it.id == wanted }?.let { selectMovie(it) } }
             } catch (e: CancellationException) { throw e }
@@ -261,7 +312,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             } finally { if (id == loadId) loadingPage = false }
         }
     }
-    private fun applyPage(result: VodPage, next: Int) {
+    private fun applyPage(result: VodPage, next: Int, armPrefetch: Boolean = true) {
         page = next; total = result.totalItems; pageSize = result.pageSize; lastPageCount = result.movies.size
         for (movie in result.movies) if (byKey.put(movie.asTitle().key, movie) == null) movies += movie
         movieAdapter.submitList(movies.toList())
@@ -273,6 +324,38 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         status.text = if (next == 1 && genresFailed && count.isNotEmpty()) "Genres couldn't load · $count" else count
         if (movies.isEmpty()) showEmpty("No movies here", "This category has no movies to show.")
         else hideEmpty()
+        if (armPrefetch) armPrefetch()
+    }
+    /**
+     * Warms the repository page cache ahead of the grid: a sliding window of
+     * pages past the highest loaded one, at most [PREFETCH_CONCURRENCY] in
+     * flight, only when the portal reported a usable total and page size.
+     * Failures are silent (the page simply loads on demand later), and the
+     * job is cancelled whenever the category or genre changes, so prefetch
+     * never crosses categories.
+     */
+    private fun armPrefetch() {
+        if (closed) return
+        val category = selectedCategory ?: return
+        val count = vodPageCount(total, pageSize) ?: return
+        val highest = page
+        if (highest >= count) return
+        val last = minOf(count, highest + PREFETCH_AHEAD_PAGES)
+        val genreId = selectedGenreId
+        prefetchJob?.cancel()
+        prefetchJob = a.lifecycleScope.launch {
+            val gate = Semaphore(PREFETCH_CONCURRENCY)
+            val jobs = (highest + 1..last).map { n ->
+                async {
+                    gate.withPermit {
+                        try { m.repository.vodMovies(provider, category.id, genreId, n) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { }
+                    }
+                }
+            }
+            jobs.forEach { it.await() }
+        }
     }
     private fun selectMovie(movie: VodMovie?) {
         selectedMovie = movie
@@ -284,27 +367,143 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             return
         }
         detailName.text = movie.name
-        detailMeta.text = listOf(movie.year, movie.rating.takeIf { it.isNotBlank() }?.let { "★ $it" }, movie.duration.takeIf { it.isNotBlank() }?.let { "$it min" })
+        detailMeta.text = listOf(if (movie.isSeries) "Series" else null, movie.year, movie.rating.takeIf { it.isNotBlank() }?.let { "★ $it" }, movie.duration.takeIf { it.isNotBlank() }?.let { "$it min" })
             .filter { !it.isNullOrBlank() }.joinToString(" · ")
         detailGenres.text = movie.genres
         detailDescription.text = movie.description
         a.artwork.show(detailPoster, m.repository.artwork(movie.poster), a.dp(200), a.dp(250))
         play.visibility = View.VISIBLE; detailHint.visibility = View.GONE
     }
-    private fun playMovie(movie: VodMovie) {
+    /**
+     * Entry point for playing a grid row, following the same branches the
+     * portal's own client takes: play in place, pick from the row's flat
+     * episode list, or walk the drill-down the server returns for the show
+     * (seasons when it has them, episodes directly when it does not).
+     */
+    private fun startPlayback(movie: VodMovie) {
         if (playJob?.isActive == true) return
+        // A tap to play outranks background page warming.
+        prefetchJob?.cancel()
         playError.visibility = View.GONE
+        when (vodRowFlow(movie)) {
+            VodRowFlow.PLAY -> playMovie(movie, 0)
+            VodRowFlow.EPISODE_PICKER -> pickFlatEpisode(movie)
+            VodRowFlow.DRILL -> drillInto(movie)
+        }
+    }
+    /** Shows one picker dialog and tracks it so close() can dismiss it; its callback fires after the launching job has finished. */
+    private fun showPicker(title: String, labels: List<String>, onPick: (Int) -> Unit) {
+        if (closed) return
+        pickerDialog = AlertDialog.Builder(a).setTitle(title)
+            .setItems(labels.toTypedArray()) { _, which -> onPick(which) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+    /** The flat episode picker for a row that carries its episode numbers inline. */
+    private fun pickFlatEpisode(movie: VodMovie) {
+        val episodes = movie.series
+        if (episodes.isEmpty()) { playMovie(movie, 0); return }
+        showPicker(movie.name, episodes.map { "Episode $it" }) { which -> playMovie(movie, episodes[which]) }
+    }
+    private fun drillInto(movie: VodMovie) {
+        if (playJob?.isActive == true) return
+        val category = selectedCategory ?: return
         playJob = a.lifecycleScope.launch {
             try {
-                val watch = m.repository.vodWatch(provider, movie)
-                ensureActive(); if (!closed) m.open(Route.Player(watch))
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                if (!closed) {
-                    playError.text = (e as? UserMessage)?.message ?: "Couldn't play this movie. Try again."
-                    playError.visibility = View.VISIBLE
+                val rows = m.repository.vodSeriesDetail(provider, category.id, selectedGenreId, movie.id)
+                ensureActive(); if (closed) return@launch
+                val seasons = rows.filter { it.kind == VodDetailKind.SEASON }
+                val episodes = rows.filter { it.kind == VodDetailKind.EPISODE }
+                val files = rows.filter { it.kind == VodDetailKind.FILE }
+                when {
+                    seasons.isNotEmpty() -> pickSeason(movie, seasons)
+                    episodes.isNotEmpty() -> pickEpisode(movie, episodes, seasonId = "0")
+                    files.isNotEmpty() -> pickFileInJob(movie, files, episode = 0)
+                    movie.series.isNotEmpty() -> pickFlatEpisode(movie)
+                    else -> launchWatch(movie, 0)
                 }
-            }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { showPlayError(e) }
+        }
+    }
+    private fun pickSeason(movie: VodMovie, seasons: List<VodDetailRow>) {
+        showPicker(movie.name, seasons.map { it.name }) { which -> loadEpisodes(movie, seasons[which]) }
+    }
+    private fun loadEpisodes(movie: VodMovie, season: VodDetailRow) {
+        if (closed || playJob?.isActive == true) return
+        val category = selectedCategory ?: return
+        playJob = a.lifecycleScope.launch {
+            try {
+                val rows = m.repository.vodSeriesDetail(provider, category.id, selectedGenreId, movie.id, seasonId = season.id)
+                ensureActive(); if (closed) return@launch
+                val episodes = rows.filter { it.kind == VodDetailKind.EPISODE }
+                val files = rows.filter { it.kind == VodDetailKind.FILE }
+                when {
+                    episodes.isNotEmpty() -> pickEpisode(movie, episodes, seasonId = season.id)
+                    files.isNotEmpty() -> pickFileInJob(movie, files, episode = 0)
+                    else -> launchWatch(movie, 0)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { showPlayError(e) }
+        }
+    }
+    private fun pickEpisode(movie: VodMovie, episodes: List<VodDetailRow>, seasonId: String) {
+        showPicker(movie.name, episodes.map { it.name }) { which -> loadFiles(movie, episodes[which], seasonId) }
+    }
+    private fun loadFiles(movie: VodMovie, episode: VodDetailRow, seasonId: String) {
+        if (closed || playJob?.isActive == true) return
+        val category = selectedCategory ?: return
+        playJob = a.lifecycleScope.launch {
+            try {
+                val rows = m.repository.vodSeriesDetail(provider, category.id, selectedGenreId, movie.id, seasonId = seasonId, episodeId = episode.id)
+                ensureActive(); if (closed) return@launch
+                val files = rows.filter { it.kind == VodDetailKind.FILE }
+                if (files.isNotEmpty()) pickFileInJob(movie, files, episode.seriesNumber)
+                else launchWatch(movie, episode.seriesNumber)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { showPlayError(e) }
+        }
+    }
+    /**
+     * File step reached from inside a play job: a single file plays at once
+     * (the portal client does the same) through [launchWatch] directly —
+     * re-entering the guarded [playMovie] from inside its own job would
+     * silently do nothing. Several files get a picker whose callback runs
+     * after this job, through the guarded entry. The file's own command is
+     * what plays, with the episode number passed along for portals that
+     * remap it.
+     */
+    private suspend fun pickFileInJob(movie: VodMovie, files: List<VodDetailRow>, episode: Int) {
+        if (files.size == 1) {
+            val file = files.single()
+            launchWatch(movie.copy(id = file.id, command = file.command), episode)
+            return
+        }
+        showPicker(movie.name, files.map { it.name }) { which ->
+            val file = files[which]
+            playMovie(movie.copy(id = file.id, command = file.command), episode)
+        }
+    }
+    /** Guarded entry for plays started outside a play job (Play button, picker callbacks). Steps already inside a job call [launchWatch] instead. */
+    private fun playMovie(movie: VodMovie, episode: Int) {
+        if (closed || playJob?.isActive == true) return
+        prefetchJob?.cancel()
+        playError.visibility = View.GONE
+        playJob = a.lifecycleScope.launch { launchWatch(movie, episode) }
+    }
+    /** Resolves the portal link for one concrete play and opens the player; the terminal step of every playback path. */
+    private suspend fun launchWatch(movie: VodMovie, episode: Int) {
+        try {
+            val watch = m.repository.vodWatch(provider, movie, episode)
+            currentCoroutineContext().ensureActive()
+            if (!closed) m.open(Route.Player(watch))
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { showPlayError(e) }
+    }
+    private fun showPlayError(e: Exception) {
+        if (!closed) {
+            playError.text = (e as? UserMessage)?.message ?: "Couldn't play this title. Try again."
+            playError.visibility = View.VISIBLE
         }
     }
     private fun showEmpty(title: String, message: String = "", action: String? = null, busy: Boolean = false, run: () -> Unit = {}) {
@@ -364,7 +563,15 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         }
     }
     override fun close() {
-        closed = true; generation++; browseJob?.cancel(); playJob?.cancel()
+        closed = true; generation++; browseJob?.cancel(); playJob?.cancel(); prefetchJob?.cancel()
+        pickerDialog?.dismiss(); pickerDialog = null
         categories.adapter = null; genres.adapter = null; grid.adapter = null
+    }
+
+    private companion object {
+        /** Pages prefetched past the highest loaded page. */
+        const val PREFETCH_AHEAD_PAGES = 8
+        /** Portal-polite ceiling on simultaneous prefetch requests. */
+        const val PREFETCH_CONCURRENCY = 2
     }
 }

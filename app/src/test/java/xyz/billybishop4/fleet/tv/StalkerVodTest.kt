@@ -131,6 +131,127 @@ class StalkerVodTest {
         assertEquals(-1, parseVodPage(page, base).totalItems)
     }
 
+    @Test fun categoriesParseAliasForGenreLookup() {
+        val rows = JSONArray("""[
+            {"id":"3","title":"Movies","alias":"movies"},
+            {"id":"7","title":"Drama"}
+        ]""")
+        val categories = parseVodCategories(rows)
+        assertEquals("movies", categories[0].alias)
+        assertEquals("", categories[1].alias)
+    }
+
+    @Test fun browseParamsPinThePortalClientShape() {
+        // The exact map the portal's own video-club client sends for a
+        // top-level list: drill ids present and zeroed, default sort
+        // "added", "*" for all genres.
+        assertEquals(
+            mapOf("movie_id" to "0", "season_id" to "0", "episode_id" to "0",
+                "category" to "3", "genre" to "*", "sortby" to "added",
+                "fav" to "0", "hd" to "0", "not_ended" to "0", "p" to "1"),
+            vodBrowseParams("3", "*", page = 1))
+        // A drill-down request is the same map with the level ids filled in.
+        assertEquals(
+            mapOf("movie_id" to "41", "season_id" to "51", "episode_id" to "0",
+                "category" to "3", "genre" to "11", "sortby" to "added",
+                "fav" to "0", "hd" to "0", "not_ended" to "0", "p" to "2"),
+            vodBrowseParams("3", "11", movieId = "41", seasonId = "51", page = 2))
+    }
+
+    @Test fun pageCountMathCoversKnownAndUnknownTotals() {
+        assertEquals(4, vodPageCount(45, 14))
+        assertEquals(1, vodPageCount(14, 14))
+        assertEquals(2, vodPageCount(15, 14))
+        assertEquals(0, vodPageCount(0, 14))
+        // Unknown total or page size: no count, so no prefetching.
+        assertEquals(null, vodPageCount(-1, 14))
+        assertEquals(null, vodPageCount(45, 0))
+        assertEquals(null, vodPageCount(45, -1))
+    }
+
+    @Test fun seriesRowsParseEpisodeListAndFlags() {
+        val page = JSONObject("""{
+            "total_items": 3, "max_page_items": 14,
+            "data": [
+                {"id": "41", "name": "A Show", "cmd": "/media/41.mpg", "is_movie": 1, "is_series": 1, "has_files": "1", "series": [1, 2, 3]},
+                {"id": "42", "name": "Flat Show", "cmd": "/media/42.mpg", "is_movie": 1, "is_series": "1", "has_files": "0", "series": ["1", "2"]},
+                {"id": "7", "name": "A Movie", "cmd": "/media/7.mpg", "is_movie": 1, "has_files": "0"}
+            ]
+        }""")
+        val result = parseVodPage(page, base)
+        val show = result.movies[0]
+        assertTrue(show.isSeries)
+        assertEquals(listOf(1, 2, 3), show.series)
+        assertEquals(true, show.hasFiles)
+        assertEquals(VodRowFlow.DRILL, vodRowFlow(show))
+        val flat = result.movies[1]
+        assertTrue(flat.isSeries)
+        assertEquals(listOf(1, 2), flat.series)
+        assertEquals(false, flat.hasFiles)
+        assertEquals(VodRowFlow.EPISODE_PICKER, vodRowFlow(flat))
+        val movie = result.movies[2]
+        assertTrue(!movie.isSeries)
+        assertEquals(false, movie.hasFiles)
+        assertEquals(VodRowFlow.PLAY, vodRowFlow(movie))
+    }
+
+    @Test fun rowFlowDrillsWhenHasFilesIsUnreported() {
+        // The portal client treats a missing has_files as "drill" too: only
+        // an explicit off value plays in place.
+        val page = JSONObject("""{"total_items": 1, "max_page_items": 14, "data": [{"id": "9", "name": "Mystery", "cmd": "/media/9.mpg", "is_series": 1, "series": [1]}]}""")
+        val movie = parseVodPage(page, base).movies.single()
+        assertEquals(null, movie.hasFiles)
+        assertEquals(VodRowFlow.DRILL, vodRowFlow(movie))
+    }
+
+    @Test fun detailSeasonsParseFlagsAndFallbackNames() {
+        val page = JSONObject("""{
+            "total_items": 2, "max_page_items": 14,
+            "data": [
+                {"id": "51", "name": "Season 1", "is_season": 1, "season_number": 1},
+                {"id": "52", "is_season": "1", "season_number": 2}
+            ]
+        }""")
+        val result = parseVodDetail(page)
+        assertEquals(2, result.totalItems)
+        assertEquals(14, result.pageSize)
+        assertEquals(listOf(VodDetailKind.SEASON, VodDetailKind.SEASON), result.rows.map { it.kind })
+        assertEquals("Season 1", result.rows[0].name)
+        assertEquals("Season 2", result.rows[1].name)
+        assertEquals("", result.rows[0].command)
+    }
+
+    @Test fun detailEpisodesParseSeriesNumbers() {
+        val page = JSONObject("""{
+            "total_items": 3, "max_page_items": 14,
+            "data": [
+                {"id": "61", "name": "Episode 1", "is_episode": 1, "series_number": 1, "series": [1, 2, 3]},
+                {"id": "62", "name": "Episode 2", "is_episode": 1, "series_number": "2"},
+                {"id": "63", "name": "Episode 3", "is_episode": 1}
+            ]
+        }""")
+        val rows = parseVodDetail(page).rows
+        assertEquals(listOf(VodDetailKind.EPISODE, VodDetailKind.EPISODE, VodDetailKind.EPISODE), rows.map { it.kind })
+        // series_number arrives as number or string; when absent it is
+        // recovered from the "Episode N" name the portal gives the row.
+        assertEquals(listOf(1, 2, 3), rows.map { it.seriesNumber })
+    }
+
+    @Test fun detailFilesParseCommandsAndUnflaggedRowsDrop() {
+        val page = JSONObject("""{
+            "total_items": 3, "max_page_items": 14,
+            "data": [
+                {"id": "71", "name": "Episode 1 file", "is_file": 1, "cmd": "/media/file_71.mpg"},
+                {"id": "72", "name": "Unflagged", "cmd": "/media/72.mpg"},
+                {"id": "73", "name": "No command file", "is_file": 1}
+            ]
+        }""")
+        val rows = parseVodDetail(page).rows
+        assertEquals(1, rows.size)
+        assertEquals(VodDetailKind.FILE, rows[0].kind)
+        assertEquals("/media/file_71.mpg", rows[0].command)
+    }
+
     @Test fun playableUrlExtractsAbsoluteUrl() {
         assertEquals("http://cdn.example/movie.mpg",
             playableUrl("ffmpeg http://cdn.example/movie.mpg", base, "http://portal.example/"))

@@ -79,7 +79,12 @@ internal fun discoveryAddresses(entered: String, resolved: String?): List<Portal
 private class ExpiredPortal : java.io.IOException()
 private class WrongEndpoint : java.io.IOException()
 
-/** Each operation authenticates afresh; short-lived tokens never reach disk or a CDN. */
+/**
+ * Portal operations share one authenticated session per provider, cached in
+ * memory only: the token never reaches disk or a log, and it is dropped the
+ * moment the portal rejects it. Re-authentication after a rejection goes
+ * through the same throttled handshake path as a first login.
+ */
 class StalkerClient(
     private val http: Http,
     private val nowMs: () -> Long = System::currentTimeMillis,
@@ -90,20 +95,36 @@ class StalkerClient(
         const val REAUTH_DELAY_MS: Long = 2000
         /** Minimum spacing between handshakes across operations, so portals are not bombarded with token requests. */
         const val MIN_HANDSHAKE_INTERVAL_MS: Long = 2000
+        /** How many providers keep a reusable session; beyond this the least recently used session is forgotten. */
+        const val SESSION_CACHE_SIZE: Int = 4
+        /** Upper bound on pages fetched for one series drill-down level. */
+        const val MAX_DETAIL_PAGES: Int = 50
     }
     private val operations = Mutex()
     // Only touched while holding the operations mutex, which every session does.
     private var lastHandshakeAtMs: Long? = null
+    private val sessions = LruMap<Provider, Session>(SESSION_CACHE_SIZE) { it.invalidate() }
     private suspend fun <T> session(provider: Provider, block: suspend Session.() -> T): T = operations.withLock {
         val p = validatedPortal(provider)
         repeat(2) { attempt ->
-            try { return Session(p).let { it.authenticate(); it.block() } }
-            catch (e: ExpiredPortal) {
+            val cached = sessions[p]
+            val s = cached ?: Session(p)
+            try {
+                // Cache the session as soon as it authenticates, so a later
+                // failure inside the operation does not throw away a token
+                // the portal still accepts.
+                if (cached == null || !s.authenticated) { s.authenticate(); sessions.put(p, s) }
+                return s.block()
+            } catch (e: ExpiredPortal) {
+                // The portal rejected this session's token (or the handshake
+                // itself): forget the session so nothing stale is reused, then
+                // re-authenticate exactly once, after a pause. The mutex is
+                // held throughout, so no other operation can handshake during
+                // the wait. An HttpFailure (including 429) is not caught here
+                // and never triggers a re-authentication.
+                sessions.remove(p)
+                s.invalidate()
                 if (attempt == 1) throw UserMessage("Portal authorization failed. Check the registered MAC and optional device credentials.")
-                // Exactly one re-authentication per operation, and only after a
-                // pause. The mutex is held throughout, so no other operation can
-                // handshake during the wait. An HttpFailure (including 429) is
-                // not caught here and never triggers a re-authentication.
                 delayMs(REAUTH_DELAY_MS)
             }
         }
@@ -129,27 +150,39 @@ class StalkerClient(
         Watch(Title(current.id, current.name, "channel"), Stream(current.name, media),
             headers = mapOf("User-Agent" to agent, "Referer" to address.referer), live = true, provider = provider, channel = current)
     }
-    suspend fun vodCategories(provider: Provider): List<VodCategory> = session(provider) {
-        // dropPseudoAll: the portal's "All" row is a whole-catalog wildcard
-        // that cannot be fetched; genres keep the raw parse (VodScreen adds
-        // its own scoped "All genres" entry instead).
-        parseVodCategories(call("vod", "get_categories"), dropPseudoAll = true)
-    }
-    suspend fun vodGenres(provider: Provider, categoryId: String): List<VodCategory> = session(provider) {
-        parseVodCategories(call("vod", "get_genres_by_category", mapOf("cat_id" to categoryId)))
-    }
+    suspend fun vodCategories(provider: Provider): List<VodCategory> = session(provider) { vodCategories() }
+    suspend fun vodGenres(provider: Provider, category: VodCategory): List<VodCategory> = session(provider) { vodGenres(category) }
     suspend fun vodList(provider: Provider, categoryId: String, genreId: String, page: Int): VodPage = session(provider) {
-        parseVodPage(call("vod", "get_ordered_list", mapOf("category" to categoryId, "genre" to genreId, "sortby" to "name", "p" to page.toString())), address.base)
+        vodListPage(categoryId, genreId, page)
     }
-    suspend fun vodWatch(provider: Provider, movie: VodMovie): Watch = session(provider) {
-        val response = call("vod", "create_link", mapOf("cmd" to movie.command, "series" to "0", "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0") +
+    /**
+     * Every row of one series drill-down level (seasons, episodes or
+     * files), following the level's paging to its end. Each page is its own
+     * session operation, so the operations mutex is released between pages
+     * and other portal work is never stuck behind a long level.
+     */
+    suspend fun vodSeriesDetail(provider: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0"): List<VodDetailRow> {
+        val rows = mutableListOf<VodDetailRow>()
+        for (page in 1..MAX_DETAIL_PAGES) {
+            val result = session(provider) { vodDetailPage(categoryId, genreId, movieId, seasonId, episodeId, page) }
+            rows += result.rows
+            if (result.rows.isEmpty()) break
+            if (result.totalItems >= 0 && rows.size >= result.totalItems) break
+            if (result.pageSize > 0 && result.rows.size < result.pageSize) break
+        }
+        return rows
+    }
+    suspend fun vodWatch(provider: Provider, movie: VodMovie, episode: Int = 0): Watch = session(provider) {
+        val response = call("vod", "create_link", mapOf("cmd" to movie.command, "series" to episode.toString(), "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0") +
             provider.pin.takeIf { it.isNotBlank() }?.let { mapOf("pin" to it) }.orEmpty())
         val command = (response as? JSONObject)?.optString("cmd").orEmpty()
         val media = playableUrl(command) ?: throw UserMessage("The portal did not return a playable HTTP movie link.")
         // Portal movie ids are only unique within one portal; scope the
         // title id by provider so watch history/resume never collide across
-        // providers whose portals reuse the same numeric ids.
-        Watch(movie.asTitle().copy(id = "${provider.id}:${movie.id}"), Stream(movie.name, media),
+        // providers whose portals reuse the same numeric ids. An episode
+        // play gets its own id so each episode resumes independently.
+        val titleId = if (episode > 0) "${provider.id}:${movie.id}:$episode" else "${provider.id}:${movie.id}"
+        Watch(movie.asTitle().copy(id = titleId), Stream(movie.name, media),
             headers = mapOf("User-Agent" to agent, "Referer" to address.referer), live = false, provider = provider)
     }
 
@@ -159,6 +192,10 @@ class StalkerClient(
         private var endpoint = address.endpoints.first()
         private var token = ""
         private var notValid = "0"
+        /** True once a handshake has produced a token this session can reuse. The token itself never leaves this class. */
+        val authenticated: Boolean get() = token.isNotEmpty()
+        /** Drops the token so the next use of this session must authenticate again. */
+        fun invalidate() { token = "" }
         private val cookie = "mac=${enc(p.mac)}; stb_lang=en; timezone=${enc(p.timezone.ifBlank { TimeZone.getDefault().id })}"
         suspend fun call(type: String, action: String, args: Map<String, String> = emptyMap()): Any {
             val headers = mutableMapOf("User-Agent" to agent, "X-User-Agent" to "Model: ${p.stbType}; Link: WiFi", "Referer" to address.referer, "Cookie" to cookie)
@@ -243,6 +280,24 @@ class StalkerClient(
             return call("stb", "get_profile", args) as? JSONObject ?: throw ExpiredPortal()
         }
         suspend fun channels(): List<Channel> = catalog().channels
+        suspend fun vodCategories(): List<VodCategory> =
+            // dropPseudoAll: the portal's "All" row is a whole-catalog wildcard
+            // that cannot be fetched; genres keep the raw parse (VodScreen adds
+            // its own scoped "All genres" entry instead).
+            parseVodCategories(call("vod", "get_categories"), dropPseudoAll = true)
+        suspend fun vodGenres(category: VodCategory): List<VodCategory> =
+            // The portal's own video-club client asks for genres by category
+            // alias, not by id; the categories response carries the alias.
+            // A portal whose categories omit the alias gets the id-keyed
+            // call instead of an empty alias that can never resolve.
+            if (category.alias.isNotBlank())
+                parseVodCategories(call("vod", "get_genres_by_category_alias", mapOf("cat_alias" to category.alias)))
+            else
+                parseVodCategories(call("vod", "get_genres_by_category", mapOf("cat_id" to category.id)))
+        suspend fun vodListPage(categoryId: String, genreId: String, page: Int): VodPage =
+            parseVodPage(call("vod", "get_ordered_list", vodBrowseParams(categoryId, genreId, page = page)), address.base)
+        suspend fun vodDetailPage(categoryId: String, genreId: String, movieId: String, seasonId: String, episodeId: String, page: Int): VodDetailPage =
+            parseVodDetail(call("vod", "get_ordered_list", vodBrowseParams(categoryId, genreId, movieId, seasonId, episodeId, page)))
         suspend fun catalog(): StalkerCatalog {
             val genres = try { rows(call("itv", "get_genres")).associate { it.optString("id") to it.optString("title", "Channels") } }
                 catch (e: HttpFailure) { if (e.status !in listOf(404, 405, 501)) throw e; emptyMap() }
@@ -314,12 +369,80 @@ internal fun stalkerRows(value: Any): List<JSONObject> = when (value) {
 internal fun isVodPseudoAllCategory(id: String, title: String): Boolean =
     id == "*" || id == "0" || title.trim().equals("all", ignoreCase = true)
 
-/** Portal VOD categories and genres share the {id, title} row shape. */
+/**
+ * A tiny access-ordered map that evicts the eldest entry once it grows past
+ * [capacity]. Not thread-safe; callers serialize access (StalkerClient only
+ * touches its instance while holding the operations mutex).
+ */
+internal class LruMap<K, V>(private val capacity: Int, private val onEvict: (V) -> Unit = {}) {
+    private val entries = java.util.LinkedHashMap<K, V>(16, 0.75f, true)
+    operator fun get(key: K): V? = entries[key]
+    fun put(key: K, value: V) {
+        entries[key] = value
+        while (entries.size > capacity) entries.remove(entries.keys.first())?.let(onEvict)
+    }
+    fun remove(key: K): V? = entries.remove(key)
+    val size: Int get() = entries.size
+}
+
+/**
+ * The vod get_ordered_list parameter map, shaped the way the portal's own
+ * video-club client sends it: one call drives browsing at every level, the
+ * drill-down ids are always present (zeroed at the top level), the default
+ * sort is the client's first sort-menu entry ("added", newest first), and
+ * "all genres" is the client's "*" wildcard, which the server treats as no
+ * genre filter. fav/hd/not_ended are the client's defaults.
+ */
+internal fun vodBrowseParams(categoryId: String, genreId: String, movieId: String = "0", seasonId: String = "0", episodeId: String = "0", page: Int): Map<String, String> = linkedMapOf(
+    "movie_id" to movieId, "season_id" to seasonId, "episode_id" to episodeId,
+    "category" to categoryId, "genre" to genreId, "sortby" to "added",
+    "fav" to "0", "hd" to "0", "not_ended" to "0", "p" to page.toString())
+
+/**
+ * Page count of a vod list from its reported total and page size, or null
+ * when either is unusable (unknown total, no page size): callers then fall
+ * back to on-demand paging instead of prefetching.
+ */
+internal fun vodPageCount(totalItems: Int, pageSize: Int): Int? =
+    if (totalItems < 0 || pageSize <= 0) null else (totalItems + pageSize - 1) / pageSize
+
+/**
+ * How selecting a vod list row proceeds, mirroring the portal client's own
+ * branch conditions: a row whose has_files is explicitly off plays in
+ * place — through the flat episode picker when it carries an episode
+ * list — while a row with files (or no has_files reported) drills into
+ * its seasons/episodes/files first.
+ */
+internal fun vodRowFlow(movie: VodMovie): VodRowFlow = when {
+    movie.hasFiles == false && movie.series.isNotEmpty() -> VodRowFlow.EPISODE_PICKER
+    movie.hasFiles == false -> VodRowFlow.PLAY
+    else -> VodRowFlow.DRILL
+}
+
+/** A portal row flag that arrives as 1/"1"/true in the wild and 0/"0"/absent otherwise. */
+private fun vodFlag(j: JSONObject, key: String): Boolean = when (val v = j.opt(key)) {
+    is Number -> v.toInt() != 0
+    is Boolean -> v
+    is String -> v == "1" || v.equals("true", ignoreCase = true)
+    else -> false
+}
+
+/** Positive ints from a portal JSON array field (episode numbers arrive as numbers or numeric strings). */
+private fun vodIntList(j: JSONObject, key: String): List<Int> {
+    val a = j.optJSONArray(key) ?: return emptyList()
+    return (0 until a.length()).map { a.optInt(it) }.filter { it > 0 }
+}
+
+/** The episode number spelled out in an "Episode N" row name, or 0 when the name does not carry one. */
+private fun vodEpisodeNumber(name: String): Int =
+    Regex("(?i)episode\\s*(\\d+)").find(name)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+/** Portal VOD categories and genres share the {id, title} row shape; categories also carry the alias the genre call is keyed by. */
 internal fun parseVodCategories(value: Any, dropPseudoAll: Boolean = false): List<VodCategory> = stalkerRows(value).mapNotNull { j ->
     val id = j.optString("id")
     if (id.isBlank()) null else {
         val title = j.optString("title").ifBlank { j.optString("name") }.ifBlank { "Category $id" }
-        if (dropPseudoAll && isVodPseudoAllCategory(id, title)) null else VodCategory(id, title)
+        if (dropPseudoAll && isVodPseudoAllCategory(id, title)) null else VodCategory(id, title, j.optString("alias"))
     }
 }.distinctBy { it.id }
 
@@ -327,20 +450,26 @@ internal fun parseVodCategories(value: Any, dropPseudoAll: Boolean = false): Lis
 internal fun parseVodPage(value: Any, base: String): VodPage {
     val movies = stalkerRows(value).mapNotNull { j ->
         val id = j.optString("id"); val cmd = j.optString("cmd")
-        if (id.isBlank() || cmd.isBlank()) null else VodMovie(
-            id = id,
-            name = j.optString("name").ifBlank { "Movie $id" },
-            command = cmd,
-            poster = j.optString("screenshot_uri").takeIf { it.isNotBlank() }
-                ?.let { runCatching { URI(base).resolve(it).toString() }.getOrNull() }?.takeIf(::isHttp).orEmpty(),
-            year = j.optString("year"),
-            rating = j.optString("rating").ifBlank { j.optString("rating_imdb") },
-            description = j.optString("description"),
-            duration = j.optString("time"),
-            genres = j.optString("genres_str").ifBlank {
-                (j.optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()).joinToString(", ")
-            },
-        )
+        if (id.isBlank() || cmd.isBlank()) null else {
+            val episodes = vodIntList(j, "series")
+            VodMovie(
+                id = id,
+                name = j.optString("name").ifBlank { "Movie $id" },
+                command = cmd,
+                poster = j.optString("screenshot_uri").takeIf { it.isNotBlank() }
+                    ?.let { runCatching { URI(base).resolve(it).toString() }.getOrNull() }?.takeIf(::isHttp).orEmpty(),
+                year = j.optString("year"),
+                rating = j.optString("rating").ifBlank { j.optString("rating_imdb") },
+                description = j.optString("description"),
+                duration = j.optString("time"),
+                genres = j.optString("genres_str").ifBlank {
+                    (j.optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()).joinToString(", ")
+                },
+                series = episodes,
+                isSeries = vodFlag(j, "is_series") || episodes.isNotEmpty(),
+                hasFiles = if (j.has("has_files")) vodFlag(j, "has_files") else null,
+            )
+        }
     }
     val envelope = value as? JSONObject
     // total_items is -1 when the portal does not report a usable total
@@ -349,4 +478,50 @@ internal fun parseVodPage(value: Any, base: String): VodPage {
     val reported = if (envelope?.has("total_items") == true) envelope.optInt("total_items") else -1
     val total = if (reported <= 0 && movies.isNotEmpty()) -1 else reported.coerceAtLeast(0)
     return VodPage(movies, total, envelope?.optInt("max_page_items", 0) ?: 0)
+}
+
+/**
+ * Parses one get_ordered_list drill-down page (movie_id/season_id/episode_id
+ * set). Rows are seasons, episodes or files, told apart by the portal's own
+ * row flags; unlike list rows, season and episode rows carry no play
+ * command and are kept. Rows with none of the three flags are not part of
+ * the drill-down and are dropped.
+ */
+internal fun parseVodDetail(value: Any): VodDetailPage {
+    val rows = stalkerRows(value).mapNotNull { j ->
+        val id = j.optString("id")
+        if (id.isBlank()) null else {
+            val kind = when {
+                vodFlag(j, "is_season") -> VodDetailKind.SEASON
+                vodFlag(j, "is_episode") -> VodDetailKind.EPISODE
+                // A file row without a play command is as unusable as a
+                // list row without one; the server synthesizes one for
+                // every real file, so a blank one is not a real file.
+                vodFlag(j, "is_file") -> if (j.optString("cmd").isBlank()) return@mapNotNull null else VodDetailKind.FILE
+                else -> return@mapNotNull null
+            }
+            val seriesNumber = when {
+                j.optInt("series_number") > 0 -> j.optInt("series_number")
+                kind == VodDetailKind.EPISODE -> vodEpisodeNumber(j.optString("name"))
+                else -> 0
+            }
+            VodDetailRow(
+                id = id,
+                name = j.optString("name").ifBlank {
+                    when (kind) {
+                        VodDetailKind.SEASON -> j.optInt("season_number").takeIf { it > 0 }?.let { "Season $it" } ?: "Season"
+                        VodDetailKind.EPISODE -> seriesNumber.takeIf { it > 0 }?.let { "Episode $it" } ?: "Episode"
+                        VodDetailKind.FILE -> "File $id"
+                    }
+                },
+                kind = kind,
+                command = j.optString("cmd"),
+                seriesNumber = seriesNumber,
+            )
+        }
+    }
+    val envelope = value as? JSONObject
+    val reported = if (envelope?.has("total_items") == true) envelope.optInt("total_items") else -1
+    val total = if (reported <= 0 && rows.isNotEmpty()) -1 else reported.coerceAtLeast(0)
+    return VodDetailPage(rows, total, envelope?.optInt("max_page_items", 0) ?: 0)
 }
