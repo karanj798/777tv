@@ -483,6 +483,8 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             if (movies.isEmpty()) showEmpty("No movies here", "This category has no movies to show.") else hideEmpty()
         } else {
             val level = drillStack.last()
+            // An aborted load (above) never runs its status cleanup.
+            status.text = ""
             rowAdapter.submitList(level.rows.toList()) { restoreLevelFocus(level.focusTag, level.rows) }
             // A level whose paging was interrupted by drilling deeper
             // picks up where it left off now that it is visible again.
