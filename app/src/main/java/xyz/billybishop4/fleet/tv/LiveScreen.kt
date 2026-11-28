@@ -86,6 +86,7 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
             addView(a.text(provider.name, 22f, bold = true).apply {
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             }, LinearLayout.LayoutParams(0, -2, 1f))
+            add(a.action("VOD", "Video on demand") { m.open(Route.Vod(provider)) }.quiet(), width = -2)
             add(options, width = -2)
         }); view.gap(14)
         val body = a.row().apply { gravity = Gravity.TOP }

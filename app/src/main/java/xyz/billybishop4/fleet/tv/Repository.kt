@@ -15,10 +15,13 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
     private val metaTokens = linkedMapOf<String, Long>()
     private var metaSequence = 0L
     private val guideCache = linkedMapOf<String, Pair<Long, List<GuideProgram>>>()
+    private val vodCategoryCache = linkedMapOf<String, List<VodCategory>>()
+    private val vodGenreCache = linkedMapOf<String, List<VodCategory>>()
+    private val vodPageCache = linkedMapOf<String, VodPage>()
     private val stalker = StalkerClient(http)
 
     fun refresh() {
-        synchronized(cacheLock) { cacheEpoch++; catalogCache.clear(); homeCache.clear(); searchCache.clear(); metaCache.clear(); metaTokens.clear(); guideCache.clear() }
+        synchronized(cacheLock) { cacheEpoch++; catalogCache.clear(); homeCache.clear(); searchCache.clear(); metaCache.clear(); metaTokens.clear(); guideCache.clear(); vodCategoryCache.clear(); vodGenreCache.clear(); vodPageCache.clear() }
         client.refresh()
     }
     private fun <K, V> remember(cache: MutableMap<K, V>, key: K, value: V, capacity: Int, epoch: Int) = synchronized(cacheLock) {
@@ -88,6 +91,37 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         catalog.channels
     }
     suspend fun liveWatch(p: Provider, c: Channel, refresh: Boolean = false): Watch = withContext(Dispatchers.Default) { stalker.watch(p, c, refresh) }
+    /**
+     * Portal VOD browsing, cached in memory for this session only; VOD pages
+     * are never written to disk. Keys carry the provider's hash (like the
+     * guide cache) so editing a provider's address or credentials can never
+     * serve the old portal's pages under the same provider id.
+     */
+    suspend fun vodCategories(p: Provider): List<VodCategory> {
+        val key = "${p.hashCode()}"
+        val (cached, epoch) = synchronized(cacheLock) { vodCategoryCache[key] to cacheEpoch }
+        if (cached != null) return cached
+        val result = withContext(Dispatchers.Default) { stalker.vodCategories(p) }
+        remember(vodCategoryCache, key, result, 8, epoch)
+        return result
+    }
+    suspend fun vodGenres(p: Provider, categoryId: String): List<VodCategory> {
+        val key = "${p.hashCode()}/$categoryId"
+        val (cached, epoch) = synchronized(cacheLock) { vodGenreCache[key] to cacheEpoch }
+        if (cached != null) return cached
+        val result = withContext(Dispatchers.Default) { stalker.vodGenres(p, categoryId) }
+        remember(vodGenreCache, key, result, 32, epoch)
+        return result
+    }
+    suspend fun vodMovies(p: Provider, categoryId: String, genreId: String, page: Int): VodPage {
+        val key = "${p.hashCode()}/$categoryId/$genreId/$page"
+        val (cached, epoch) = synchronized(cacheLock) { vodPageCache[key] to cacheEpoch }
+        if (cached != null) return cached
+        val result = withContext(Dispatchers.Default) { stalker.vodList(p, categoryId, genreId, page) }
+        remember(vodPageCache, key, result, 64, epoch)
+        return result
+    }
+    suspend fun vodWatch(p: Provider, movie: VodMovie): Watch = withContext(Dispatchers.Default) { stalker.vodWatch(p, movie) }
     suspend fun guide(p: Provider, c: Channel): List<GuideProgram> {
         val key = "${p.hashCode()}/${c.id}"
         val (cached, epoch) = synchronized(cacheLock) { guideCache[key] to cacheEpoch }

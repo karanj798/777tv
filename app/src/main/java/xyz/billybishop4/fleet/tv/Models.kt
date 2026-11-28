@@ -38,6 +38,15 @@ data class Channel(val id: String, val name: String, val url: String, val group:
     val searchName = name.lowercase(java.util.Locale.ROOT)
 }
 data class GuideProgram(val name: String, val startMs: Long, val endMs: Long, val description: String = "")
+/** A Stalker portal VOD category or genre; both lists share the id/title shape. */
+data class VodCategory(val id: String, val title: String)
+/** One movie row from a portal VOD list. [command] is the portal's opaque play command, only ever sent back to that portal's create_link as data. */
+data class VodMovie(val id: String, val name: String, val command: String, val poster: String = "", val year: String = "",
+    val rating: String = "", val description: String = "", val duration: String = "", val genres: String = "") {
+    fun asTitle() = Title(id, name, "movie", year, poster, description = description, rating = rating)
+}
+/** One page of a portal VOD list; [pageSize] is the portal-reported page capacity, 0 when it does not report one. [totalItems] is -1 when the portal reports no usable total. */
+data class VodPage(val movies: List<VodMovie>, val totalItems: Int, val pageSize: Int)
 data class Watch(val title: Title, val stream: Stream, val episode: Episode? = null, val headers: Map<String, String> = emptyMap(), val live: Boolean = false,
     val provider: Provider? = null, val channel: Channel? = null)
 

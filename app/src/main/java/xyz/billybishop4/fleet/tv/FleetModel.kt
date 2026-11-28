@@ -21,6 +21,7 @@ sealed interface Route {
     data object Settings : Route
     data object Addons : Route
     data class Channels(val provider: Provider) : Route
+    data class Vod(val provider: Provider) : Route
     data class Player(val watch: Watch) : Route
 }
 
@@ -121,7 +122,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         if(history.size>=32)history.removeAt(0)
         history += Location(route,section)
         route = target
-        if(target is Route.Channels)section=Section.LIVE
+        if(target is Route.Channels || target is Route.Vod)section=Section.LIVE
         load()
     }
     fun back(): Boolean {
@@ -184,6 +185,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
                 else { val force = forceChannelRefresh; forceChannelRefresh = false
                     channels = emptyList(); request { channels = repository.channels(page.provider, force); channelProvider = page.provider } }
             }
+            is Route.Vod -> cancelLoad()
             Route.AddProvider -> {
                 cancelLoad()
                 if (providerDraft == null || !providerDraftIsNew) { providerDraft = Provider(UUID.randomUUID().toString(), "", ""); providerDraftIsNew = true }
@@ -411,6 +413,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
             store.providers(updated); providers = updated
             for(i in history.indices)history[i]=history[i].copy(route=when(val old=history[i].route) {
                 is Route.Channels -> if(old.provider.id==provider.id)Route.Channels(provider) else old
+                is Route.Vod -> if(old.provider.id==provider.id)Route.Vod(provider) else old
                 is Route.EditProvider -> if(old.provider.id==provider.id)Route.EditProvider(provider) else old
                 else -> old
             })
@@ -459,9 +462,9 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         try {
             store.resetProviders(); providers = emptyList(); providerStorageError = false; favorites = emptySet(); store.favorites(emptySet()); hiddenCategories = emptyMap(); providerDraft = null
             updatePreferences(preferences.copy(defaultProfileId = "")); channelProvider = null; channels = emptyList()
-            for(i in history.indices)if(history[i].route is Route.Channels || history[i].route is Route.EditProvider || (history[i].route as? Route.Player)?.watch?.live==true)
+            for(i in history.indices)if(history[i].route is Route.Channels || history[i].route is Route.Vod || history[i].route is Route.EditProvider || (history[i].route as? Route.Player)?.watch?.live==true)
                 history[i]=Location(Route.Browse(Section.LIVE),Section.LIVE)
-            if(route is Route.Channels || route is Route.EditProvider || (route as? Route.Player)?.watch?.live==true) {
+            if(route is Route.Channels || route is Route.Vod || route is Route.EditProvider || (route as? Route.Player)?.watch?.live==true) {
                 route=Route.Browse(Section.LIVE);section=Section.LIVE;cancelLoad()
             }
         } catch (_: Exception) { error = "Couldn't reset provider storage. Try again after unlocking the device." }
@@ -485,10 +488,10 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
             if (channelProvider?.id == id) { channelProvider = null; channels = emptyList(); browsingProvider = "" }
             for(i in history.indices) {
                 val old=history[i].route
-                if((old is Route.Channels && old.provider.id==id) || (old is Route.EditProvider && old.provider.id==id) || (old is Route.Player && old.watch.provider?.id==id))
+                if((old is Route.Channels && old.provider.id==id) || (old is Route.Vod && old.provider.id==id) || (old is Route.EditProvider && old.provider.id==id) || (old is Route.Player && old.watch.provider?.id==id))
                     history[i]=Location(Route.Browse(Section.LIVE),Section.LIVE)
             }
-            if ((route as? Route.Channels)?.provider?.id == id || (route as? Route.EditProvider)?.provider?.id==id || (route as? Route.Player)?.watch?.provider?.id == id) {
+            if ((route as? Route.Channels)?.provider?.id == id || (route as? Route.Vod)?.provider?.id == id || (route as? Route.EditProvider)?.provider?.id==id || (route as? Route.Player)?.watch?.provider?.id == id) {
                 route=Route.Browse(Section.LIVE);section=Section.LIVE;load()
             }
         }
