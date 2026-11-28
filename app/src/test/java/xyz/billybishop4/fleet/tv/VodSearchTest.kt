@@ -3,6 +3,7 @@ package xyz.billybishop4.fleet.tv
 import java.net.URLDecoder
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -67,6 +68,9 @@ class VodSearchTest {
                 "category" to "3", "genre" to "*", "sortby" to "added",
                 "fav" to "0", "hd" to "0", "not_ended" to "0", "p" to "1"),
             params)
+        assertEquals(
+            listOf("movie_id", "season_id", "episode_id", "category", "genre", "sortby", "fav", "hd", "not_ended", "p"),
+            params.keys.toList())
         assertFalse(params.containsKey("search"))
     }
 
@@ -79,6 +83,10 @@ class VodSearchTest {
         assertEquals("added", params["sortby"])
         assertEquals("2", params["p"])
         assertEquals("0", params["movie_id"])
+        // The search entry rides last, after the browse entries.
+        assertEquals(
+            listOf("movie_id", "season_id", "episode_id", "category", "genre", "sortby", "fav", "hd", "not_ended", "p", "search"),
+            params.keys.toList())
     }
 
     @Test fun `drill params carry no search entry`() {
@@ -131,6 +139,15 @@ class VodSearchTest {
     }
 
     @Test fun `search paging totals drive the same stop counts as browse`() {
+        // A search response parses through the shared parseVodPage into
+        // the same VodPage fields the screen's stop conditions read.
+        val envelope = JSONObject("""{"total_items":3,"max_page_items":2,"data":[
+            {"id":"s1","name":"Heat","cmd":"ffmpeg http://cdn.example/s1.mpg"},
+            {"id":"s2","name":"Heatwave","cmd":"ffmpeg http://cdn.example/s2.mpg"}]}""")
+        val page = parseVodPage(envelope, "http://portal.example/stalker_portal/")
+        assertEquals(listOf("s1", "s2"), page.movies.map { it.id })
+        assertEquals(3, page.totalItems)
+        assertEquals(2, page.pageSize)
         // The screen stops paging from totalItems/pageSize via
         // vodPageCount; a search page reports them like any list page.
         assertEquals(2, vodPageCount(3, 2))

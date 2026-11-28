@@ -288,7 +288,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
      * each one is a portal call, unlike Live's in-memory filter.
      */
     private fun onSearchText(text: String) {
-        if (applyingQuery || closed) return
+        if (applyingQuery || closed || drillStack.isNotEmpty()) return
         clearSearch.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
         val query = text.trim()
         searchJob?.cancel()
@@ -302,6 +302,41 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             if (!closed) applySearch(query)
         }
     }
+    /** Resets the field text to the active query, so field, breadcrumb and the loaded list cannot diverge. */
+    private fun resetFieldToQuery() {
+        if (searchInput.text?.toString()?.trim().orEmpty() != searchQuery) {
+            applyingQuery = true
+            searchInput.setText(searchQuery)
+            applyingQuery = false
+        }
+        clearSearch.visibility = if (searchQuery.isBlank()) View.GONE else View.VISIBLE
+    }
+    /**
+     * Brings the active query in line with the field before a category
+     * fetch reads it: a typed query still inside its debounce becomes
+     * the search (the switch then makes exactly one fetch, with the
+     * query the user sees), an emptied field ends the search, and a
+     * partial one-or-two characters — which never search — reset to
+     * the active query.
+     */
+    private fun syncQueryFromField() {
+        val typed = searchInput.text?.toString()?.trim().orEmpty()
+        when {
+            typed.length >= 3 -> searchQuery = typed
+            typed.isEmpty() -> searchQuery = ""
+            else -> resetFieldToQuery()
+        }
+    }
+    /** Search belongs to the top level: while a drill level is open the field and Clear leave the focus chain. */
+    private fun updateSearchFocusability() {
+        val top = drillStack.isEmpty()
+        if (::searchInput.isInitialized) {
+            searchInput.isEnabled = top
+            searchInput.isFocusable = top
+        }
+        clearSearch.isEnabled = top
+        clearSearch.isFocusable = top
+    }
     private fun clearSearchQuery() {
         applyingQuery = true
         searchInput.setText("")
@@ -312,24 +347,27 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         searchInput.requestFocus()
     }
     /**
-     * Starts (or, for a blank query, ends) a search: any open drill
-     * level is dropped — search is a top-level action — and the top
-     * level reloads from page 1 with the new query. Results and
-     * browse share the paging state, so scrolling, prefetch, drill
-     * and Back all behave the same in both.
+     * Starts (or, for a blank query, ends) a search: the top level
+     * reloads from page 1 with the new query. Results and browse
+     * share the paging state, so scrolling, prefetch, drill and Back
+     * all behave the same in both. Search is a top-level action —
+     * while a drill level is open the field is frozen (see
+     * [pushLevel]) — so this only ever runs at the top level.
      */
     private fun applySearch(query: String) {
-        if (closed || query == searchQuery) return
+        if (closed || query == searchQuery || drillStack.isNotEmpty()) return
         searchQuery = query
-        drillStack.clear(); drillMovie = null; topFocusTag = null
-        prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel()
         loadFirstPage(++generation)
         updateBreadcrumb()
     }
     private fun selectCategory(category: VodCategory, restore: Boolean = false) {
         if (closed) return
+        // A pending debounce never survives a switch: the switch syncs
+        // the query from the field and makes the one fetch itself.
+        searchJob?.cancel()
         // A restored screen re-applies its saved query before the first
         // fetch, so the restore replays the search's pages, not browse.
+        val hadSavedQuery = restoredQuery != null
         restoredQuery?.let { saved ->
             restoredQuery = null
             searchQuery = saved
@@ -338,8 +376,11 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             applyingQuery = false
             clearSearch.visibility = if (saved.isBlank()) View.GONE else View.VISIBLE
         }
+        if (!hadSavedQuery) syncQueryFromField()
+        val query = searchQuery
         selectedCategory = category
         drillStack.clear(); drillMovie = null; topFocusTag = null
+        updateSearchFocusability()
         updateBreadcrumb()
         for (i in 0 until categories.childCount) (categories.getChildAt(i) as? Button)?.let {
             it.isSelected = it.tag == "vod-category:${category.id}"
@@ -355,7 +396,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         showEmpty("Loading movies…", busy = true); status.text = "Loading…"
         browseJob?.cancel(); browseJob = a.lifecycleScope.launch {
             try {
-                val first = m.repository.vodMovies(provider, category.id, "*", 1, searchQuery)
+                val first = m.repository.vodMovies(provider, category.id, "*", 1, query)
                 ensureActive(); if (closed || g != generation) return@launch
                 applyPage(first, 1)
             } catch (e: CancellationException) { throw e }
@@ -388,6 +429,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     /** Reloads pages 1..upto in one job after a state restore, then re-applies scroll and selection. */
     private fun restorePages(g: Int, upto: Int, movieId: String?, listState: Parcelable?) {
         val category = selectedCategory ?: return
+        val query = searchQuery
         prefetchJob?.cancel()
         loadId++; loadingPage = false
         movies.clear(); byKey.clear(); page = 0; total = 0; lastPageCount = 0
@@ -400,7 +442,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         browseJob = a.lifecycleScope.launch {
             try {
                 for (n in 1..upto.coerceIn(1, 50)) {
-                    val result = m.repository.vodMovies(provider, category.id, "*", n, searchQuery)
+                    val result = m.repository.vodMovies(provider, category.id, "*", n, query)
                     ensureActive(); if (closed || g != generation) return@launch
                     applyPage(result, n, armPrefetch = false)
                     if (result.movies.isEmpty()) break
@@ -425,6 +467,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
     private fun loadPage(next: Int, g: Int) {
         val category = selectedCategory ?: return
+        val query = searchQuery
         if (loadingPage) return
         val id = ++loadId
         loadingPage = true
@@ -433,7 +476,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         browseJob?.cancel()
         browseJob = a.lifecycleScope.launch {
             try {
-                val result = m.repository.vodMovies(provider, category.id, "*", next, searchQuery)
+                val result = m.repository.vodMovies(provider, category.id, "*", next, query)
                 ensureActive(); if (closed || g != generation) return@launch
                 applyPage(result, next)
             } catch (e: CancellationException) { throw e }
@@ -546,6 +589,14 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
     private fun pushLevel(level: DrillLevel) {
         drillStack += level
+        // Search belongs to the browse layer (the portal's search box
+        // is a top-level control): entering a level cancels any pending
+        // search typing, freezes the field on the active query, and
+        // takes search out of the focus chain until Back returns to
+        // the top level.
+        searchJob?.cancel()
+        resetFieldToQuery()
+        updateSearchFocusability()
         showLevel(level)
     }
     /** Back from a drill level: restore the rows and focus of the level below (or the top-level list). */
@@ -576,6 +627,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             // picks up where it left off now that it is visible again.
             level.pager?.takeIf { !it.done }?.let { pumpPager(level) }
         }
+        updateSearchFocusability()
         updateBreadcrumb()
     }
     /** Focus the row a level remembers, or its first row when the remembered tag is gone or stale. */
@@ -876,11 +928,16 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private fun hideEmpty() { empty.visibility = View.GONE; list.visibility = View.VISIBLE }
     override fun update() {}
     override fun focusTarget(): View? {
+        // Like Live: with a search showing no results, the field is
+        // where the user needs to be, not the category list.
+        if (empty.isShown && searchQuery.isNotBlank()) return searchInput
         if (categoryAdapter.itemCount > 0) categories.findViewHolderForAdapterPosition(0)?.itemView?.takeIf { it.isShown }?.let { return it }
         if (rowAdapter.itemCount > 0) list.findViewHolderForAdapterPosition(0)?.itemView?.takeIf { it.isShown }?.let { return it }
         return emptyAction.takeIf { it.isShown }
     }
     override fun restoreFocus(tag: String, parentTag: String?): Boolean {
+        if (tag == "field:Search") return searchInput.isShown && searchInput.requestFocus()
+        if (tag == "button:Clear movie search") return clearSearch.isShown && clearSearch.requestFocus()
         val targetList: RecyclerView
         val position: Int
         when {
