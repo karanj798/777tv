@@ -106,6 +106,8 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             addView(a.text("${provider.name} · VOD", 22f, bold = true).apply {
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             }, LinearLayout.LayoutParams(0, -2, 1f))
+            add(a.sectionTab("Live TV", selected = false) { m.open(Route.Channels(provider)) }, width = -2)
+            add(a.sectionTab("VOD", selected = true) { focusTarget()?.requestFocus() }, width = -2)
             addView(status)
         }); view.gap(14)
         val body = a.row().apply { gravity = Gravity.TOP }
