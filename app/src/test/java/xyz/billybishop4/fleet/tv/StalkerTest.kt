@@ -205,7 +205,7 @@ class StalkerTest {
         Portal().use { f ->
             f.strictTokens=true
             val client=StalkerClient(Http());val p=f.provider();val c=Channel("1","News","",command="ffmpeg http://localhost/ch/1")
-            awaitAll(async { client.guide(p,c) },async { client.watch(p,c,false) })
+            awaitAll(async { client.guide(p,c) },async { client.watch(p,c) })
             val actions=f.requests.map { it.requestUrl!!.queryParameter("action") }
             // Serialized operations share the one authenticated session.
             assertEquals(1,f.tokens);assertEquals(listOf(0),actions.indices.filter { actions[it]=="handshake" })

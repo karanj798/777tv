@@ -448,7 +448,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     }
     fun testProvider(value: Provider) {
         val valid = try { validateProvider(value) } catch (e: Exception) { error = e.message ?: "Check the provider settings."; return }
-        request { val list = repository.channels(valid); connectionStatus = "Connected · ${list.size} channels" }
+        request { repository.probe(valid); connectionStatus = "Connected" }
     }
     fun providerEdited() { if (connectionStatus != null || busy) cancelLoad(); connectionStatus = null;error=null }
     fun editProviderDraft(value: Provider) {

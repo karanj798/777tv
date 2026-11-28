@@ -385,11 +385,12 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
     /**
      * Warms the repository page cache ahead of the list: a sliding window
-     * of pages past the highest loaded one, at most [PREFETCH_CONCURRENCY]
-     * in flight, only when the portal reported a usable total and page
-     * size. Failures are silent (the page simply loads on demand later),
-     * and the job is cancelled whenever the category changes, so prefetch
-     * never crosses categories.
+     * of [PREFETCH_AHEAD_PAGES] pages past the highest loaded one — the
+     * highest loaded page plus the warmed pages form a 3-page window in
+     * hand — at most [PREFETCH_CONCURRENCY] in flight, only when the
+     * portal reported a usable total and page size. Failures are silent
+     * (the page simply loads on demand later), and the job is cancelled
+     * whenever the category changes, so prefetch never crosses categories.
      */
     private fun armPrefetch() {
         if (closed) return
@@ -903,8 +904,11 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
 
     private companion object {
-        /** Pages prefetched past the highest loaded page. */
-        const val PREFETCH_AHEAD_PAGES = 8
+        /**
+         * Pages prefetched past the highest loaded page: the highest loaded
+         * page plus these warmed pages form a 3-page window in hand.
+         */
+        const val PREFETCH_AHEAD_PAGES = 2
         /** Portal-polite ceiling on simultaneous prefetch requests. */
         const val PREFETCH_CONCURRENCY = 2
     }
