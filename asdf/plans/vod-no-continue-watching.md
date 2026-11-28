@@ -107,4 +107,54 @@ control. Remove it, nothing else:
 
 ## Outcome
 
-(pending)
+Shipped 2026-11-28. Implementation commit `86d5bc6` on
+`feature/vod-no-continue-watching`, merged to main as `6a3523b`
+and pushed (main + feature branch).
+
+- **Rule 1:** `Watch.recordsProgress()` added in Models.kt
+  (`!live && !(provider != null && channel == null)`);
+  `FleetModel.saveProgress` gates on it. @code-reviewer verified
+  exhaustively that portal VOD is the only non-live
+  provider-without-channel watch shape in the codebase, so Live and
+  On-Demand recording behavior is provably unchanged. Existing
+  stored entries untouched, as planned.
+- **Rule 2:** the Play button is gone from VodScreen (declaration,
+  album-card layout entry, all visibility/enabled references,
+  stale comments corrected). `selectedMovie` remains in use for
+  focus tracking and saved browse state; the row-click →
+  `startPlayback` path is byte-identical.
+
+Reviews: @code-reviewer APPROVE (two low/info notes: the episode
+fixture originally set a Watch.episode the real vodWatch leaves
+null — fixture corrected to mirror the real shape and re-run 4/4;
+and a note that the shape-based predicate will auto-exclude any
+future provider-without-channel source, to be re-checked if one is
+ever built). @security-reviewer PASS (fixtures synthetic only; no
+new network/logging/permission surface; user data preserved —
+only new portal-VOD progress writes stop).
+
+Tests: full app compiles clean on the kotlinc cluster. Pure-JVM:
+ProgressRecordingTest 4/4 (new — VOD movie, VOD episode,
+On-Demand, live shapes), StalkerVodTest 27/27, StalkerSessionTest
+11/11, StalkerFetchTest 4/4, AudioLanguageTest 3/3, GuideTest 3/3,
+QueryOptimizationTest 6/6, ProtocolTest 6/6, VideoPictureTest 5/5.
+The MockWebServer suites (StalkerTest, StalkerCacheTest,
+AddonClientTest, RobustnessTest) fail with counts identical to
+pristine main classes on this VM (environmental — JVM direct TCP
+denied), not a regression.
+
+APK: ~/workspace/777tv-0.14.1-dev.apk rebuilt via the manual
+pipeline (kotlinc → d8 → swap classes3.dex → zipalign →
+apksigner), 6,411,944 bytes, SHA-256
+988a0cd70881fc6176768d2dc847db7c1d77b17a2e538e7f2e3d85f468027be9.
+`verify-apk.sh`: APK GATE: PASS (signer f693872b…, zipalign OK,
+resources.arsc Stored, manifest xyz.billybishop4.fleet.tv.dev,
+11,909 defined classes). App-dex parity 657 → 656 defined
+classes: the single delta is the removed
+`VodScreen$$ExternalSyntheticLambda19` (the Play button's click
+lambda); everything else is in-place body changes.
+
+TV check is Karan's: play a portal movie/episode partway — it
+must not appear in Continue Watching, while an On-Demand title
+still does; the VOD album card shows no Play button and OK on a
+row still plays.
