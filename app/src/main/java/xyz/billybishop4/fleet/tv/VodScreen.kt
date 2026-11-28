@@ -23,7 +23,12 @@ import kotlinx.coroutines.sync.withPermit
  * time, before anything plays. Drill levels render from their first
  * page as soon as it lands and append their remaining pages in the
  * background. There is no genre filter: a category
- * opens straight into its full list. The screen loads through the
+ * opens straight into its full list. A search field over the list,
+ * built like Live TV's, searches the current category on the portal
+ * (the portal client's own search: the same list call plus its search
+ * entry, from three characters); results take over the top-level list
+ * and drill exactly like browse rows, and clearing the field returns
+ * to the category browse. The screen loads through the
  * repository itself; paging appends as the list nears its end and known
  * page counts are prefetched ahead in the background. Browse state
  * (category, loaded pages, selection, list scroll) is saved so returning
@@ -78,8 +83,15 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private val detailDescription = a.text("", 13f)
     private val detailHint = a.text("Select a movie to see details.", 13f, MUTED)
     private val playError = a.text("", 12f, 0xFFFFC4C4.toInt()).apply { visibility = View.GONE }
+    private lateinit var searchInput: EditText
+    private val clearSearch = a.action("Clear", "Clear movie search") { clearSearchQuery() }.quiet().apply { visibility = View.GONE }
     private var closed = false
     private var browseJob: Job? = null
+    private var searchJob: Job? = null
+    /** The active portal search query; blank means the top level is the plain category browse. */
+    private var searchQuery = ""
+    /** True while the field's text is set from code, so the text watcher does not treat it as typing. */
+    private var applyingQuery = false
     private var playJob: Job? = null
     private var detailJob: Job? = null
     private var pagerJob: Job? = null
@@ -100,6 +112,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private var loadingPage = false
     private var loadId = 0
     private var restoredCategoryId: String? = null
+    private var restoredQuery: String? = null
     private var restoredPages = 1
     private var restoredMovieId: String? = null
     private var restoredListState: Parcelable? = null
@@ -193,6 +206,16 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             addView(categories, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         val browsePane = a.column().apply {
+            // Live TV's search construction, same shape: the field's
+            // label and spacer are hidden, the input keeps the row.
+            val field = a.field("Search", "") { onSearchText(it) }
+            field.getChildAt(0).visibility = View.GONE; field.getChildAt(1).visibility = View.GONE
+            searchInput = (field.findTag("field:Search") as EditText).apply {
+                id = View.generateViewId(); hint = "Search movies and shows"; textSize = 13f; layoutParams.height = a.dp(38)
+            }
+            add(a.row().apply {
+                addView(field, LinearLayout.LayoutParams(0, -2, 1f)); add(clearSearch, width = -2)
+            }); gap(6)
             empty.add(emptyProgress, width = a.dp(28), height = a.dp(28)); empty.gap(10)
             empty.add(emptyTitle); empty.gap(8); empty.add(emptyMessage); empty.gap(10); empty.add(emptyAction, width = -2)
             val lists = FrameLayout(a).apply {
@@ -256,8 +279,65 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             }
         }
     }
+    /**
+     * The portal client's own search rule, driven by the field: three
+     * or more characters run a search of the current category, one or
+     * two leave the list alone (the client never searches below
+     * three), and an empty field is the clear — it exits back to the
+     * category browse at once. Real queries debounce briefly because
+     * each one is a portal call, unlike Live's in-memory filter.
+     */
+    private fun onSearchText(text: String) {
+        if (applyingQuery || closed) return
+        clearSearch.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
+        val query = text.trim()
+        searchJob?.cancel()
+        if (query.isEmpty()) {
+            if (searchQuery.isNotEmpty()) applySearch("")
+            return
+        }
+        if (query.length < 3 || query == searchQuery) return
+        searchJob = a.lifecycleScope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
+            if (!closed) applySearch(query)
+        }
+    }
+    private fun clearSearchQuery() {
+        applyingQuery = true
+        searchInput.setText("")
+        applyingQuery = false
+        clearSearch.visibility = View.GONE
+        searchJob?.cancel()
+        if (searchQuery.isNotEmpty()) applySearch("")
+        searchInput.requestFocus()
+    }
+    /**
+     * Starts (or, for a blank query, ends) a search: any open drill
+     * level is dropped — search is a top-level action — and the top
+     * level reloads from page 1 with the new query. Results and
+     * browse share the paging state, so scrolling, prefetch, drill
+     * and Back all behave the same in both.
+     */
+    private fun applySearch(query: String) {
+        if (closed || query == searchQuery) return
+        searchQuery = query
+        drillStack.clear(); drillMovie = null; topFocusTag = null
+        prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel()
+        loadFirstPage(++generation)
+        updateBreadcrumb()
+    }
     private fun selectCategory(category: VodCategory, restore: Boolean = false) {
         if (closed) return
+        // A restored screen re-applies its saved query before the first
+        // fetch, so the restore replays the search's pages, not browse.
+        restoredQuery?.let { saved ->
+            restoredQuery = null
+            searchQuery = saved
+            applyingQuery = true
+            searchInput.setText(saved)
+            applyingQuery = false
+            clearSearch.visibility = if (saved.isBlank()) View.GONE else View.VISIBLE
+        }
         selectedCategory = category
         drillStack.clear(); drillMovie = null; topFocusTag = null
         updateBreadcrumb()
@@ -275,7 +355,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         showEmpty("Loading movies…", busy = true); status.text = "Loading…"
         browseJob?.cancel(); browseJob = a.lifecycleScope.launch {
             try {
-                val first = m.repository.vodMovies(provider, category.id, "*", 1)
+                val first = m.repository.vodMovies(provider, category.id, "*", 1, searchQuery)
                 ensureActive(); if (closed || g != generation) return@launch
                 applyPage(first, 1)
             } catch (e: CancellationException) { throw e }
@@ -320,7 +400,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         browseJob = a.lifecycleScope.launch {
             try {
                 for (n in 1..upto.coerceIn(1, 50)) {
-                    val result = m.repository.vodMovies(provider, category.id, "*", n)
+                    val result = m.repository.vodMovies(provider, category.id, "*", n, searchQuery)
                     ensureActive(); if (closed || g != generation) return@launch
                     applyPage(result, n, armPrefetch = false)
                     if (result.movies.isEmpty()) break
@@ -353,7 +433,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         browseJob?.cancel()
         browseJob = a.lifecycleScope.launch {
             try {
-                val result = m.repository.vodMovies(provider, category.id, "*", next)
+                val result = m.repository.vodMovies(provider, category.id, "*", next, searchQuery)
                 ensureActive(); if (closed || g != generation) return@launch
                 applyPage(result, next)
             } catch (e: CancellationException) { throw e }
@@ -370,12 +450,19 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         for (movie in result.movies) if (byKey.put(movie.asTitle().key, movie) == null) movies += movie
         if (drillStack.isEmpty()) rowAdapter.submitList(movies.map { VodRow.TitleRow(it) })
         updateCountStatus()
-        if (movies.isEmpty()) showEmpty("No movies here", "This category has no movies to show.")
+        if (movies.isEmpty()) showTopEmpty()
         else hideEmpty()
         if (armPrefetch) armPrefetch()
     }
+    /** The top level's empty state: a fruitless search says so and points at the clear, like Live's "No channels found". */
+    private fun showTopEmpty() {
+        if (searchQuery.isNotBlank()) showEmpty("No results for \"$searchQuery\"", "Try another search or clear it.")
+        else showEmpty("No movies here", "This category has no movies to show.")
+    }
     private fun updateCountStatus() {
         status.text = when {
+            searchQuery.isNotBlank() && total > movies.size -> "${movies.size} of $total results"
+            searchQuery.isNotBlank() && movies.isNotEmpty() -> "${movies.size} ${if (movies.size == 1) "result" else "results"}"
             total > movies.size -> "${movies.size} of $total movies"
             movies.isNotEmpty() -> "${movies.size} ${if (movies.size == 1) "movie" else "movies"}"
             else -> ""
@@ -388,11 +475,13 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
      * hand — at most [PREFETCH_CONCURRENCY] in flight, only when the
      * portal reported a usable total and page size. Failures are silent
      * (the page simply loads on demand later), and the job is cancelled
-     * whenever the category changes, so prefetch never crosses categories.
+     * whenever the category or the search query changes, so prefetch
+     * never crosses categories or queries.
      */
     private fun armPrefetch() {
         if (closed) return
         val category = selectedCategory ?: return
+        val query = searchQuery
         val count = vodPageCount(total, pageSize) ?: return
         val highest = page
         if (highest >= count) return
@@ -403,7 +492,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             val jobs = (highest + 1..last).map { n ->
                 async {
                     gate.withPermit {
-                        try { m.repository.vodMovies(provider, category.id, "*", n) }
+                        try { m.repository.vodMovies(provider, category.id, "*", n, query) }
                         catch (e: CancellationException) { throw e }
                         catch (_: Exception) { }
                     }
@@ -432,6 +521,9 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private fun updateBreadcrumb() {
         val parts = mutableListOf<String>()
         selectedCategory?.title?.takeIf { it.isNotBlank() }?.let { parts += it }
+        // The portal's header path shows the quoted search at the top
+        // level and drops it once a drill level opens; mirror that.
+        if (drillStack.isEmpty() && searchQuery.isNotBlank()) parts += "\"$searchQuery\""
         if (drillStack.isNotEmpty()) {
             drillMovie?.name?.takeIf { it.isNotBlank() }?.let { parts += it }
             parts += drillStack.drop(1).mapNotNull { it.crumb }
@@ -474,7 +566,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             val rows = movies.map { VodRow.TitleRow(it) }
             rowAdapter.submitList(rows) { restoreLevelFocus(topFocusTag, rows) }
             updateCountStatus()
-            if (movies.isEmpty()) showEmpty("No movies here", "This category has no movies to show.") else hideEmpty()
+            if (movies.isEmpty()) showTopEmpty() else hideEmpty()
         } else {
             val level = drillStack.last()
             // An aborted load (above) never runs its status cleanup.
@@ -816,6 +908,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
     override fun saveState(): Parcelable = Bundle().apply {
         putString("category", selectedCategory?.id)
+        putString("query", searchQuery)
         putInt("pages", page.coerceAtLeast(1))
         putString("movie", selectedMovie?.id)
         putParcelable("list", list.layoutManager?.onSaveInstanceState())
@@ -823,13 +916,14 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     @Suppress("DEPRECATION") override fun restoreState(state: Parcelable?) {
         if (state is Bundle) {
             restoredCategoryId = state.getString("category")
+            restoredQuery = state.getString("query")
             restoredPages = state.getInt("pages", 1).coerceIn(1, 50)
             restoredMovieId = state.getString("movie")
             restoredListState = state.getParcelable("list")
         }
     }
     override fun close() {
-        closed = true; generation++; browseJob?.cancel(); playJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel(); prefetchJob?.cancel()
+        closed = true; generation++; browseJob?.cancel(); searchJob?.cancel(); playJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel(); prefetchJob?.cancel()
         categories.adapter = null; list.adapter = null
     }
 
@@ -897,6 +991,8 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
 
     private companion object {
+        /** Typing pause before a search fires; each search is a portal call, so it waits longer than Live's in-memory filter. */
+        const val SEARCH_DEBOUNCE_MS = 400L
         /**
          * Pages prefetched past the highest loaded page: the highest loaded
          * page plus these warmed pages form a 3-page window in hand.

@@ -120,11 +120,18 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         remember(vodCategoryCache, key, result, 8, epoch)
         return result
     }
-    suspend fun vodMovies(p: Provider, categoryId: String, genreId: String, page: Int): VodPage {
-        val key = "${p.hashCode()}/$categoryId/$genreId/$page"
+    /**
+     * One page of a category's VOD list, or of a search within the
+     * category when [search] is non-blank (the portal client's search
+     * is the same get_ordered_list plus its search entry). The query
+     * only ever appears in this in-memory cache key — VOD pages are
+     * session-memory-only and the key is never logged or persisted.
+     */
+    suspend fun vodMovies(p: Provider, categoryId: String, genreId: String, page: Int, search: String = ""): VodPage {
+        val key = "${p.hashCode()}/$categoryId/$genreId/$page" + if (search.isBlank()) "" else "/s:$search"
         val (cached, epoch) = synchronized(cacheLock) { vodPageCache[key] to cacheEpoch }
         if (cached != null) return cached
-        val result = withContext(Dispatchers.Default) { stalker.vodList(p, categoryId, genreId, page) }
+        val result = withContext(Dispatchers.Default) { stalker.vodList(p, categoryId, genreId, page, search) }
         remember(vodPageCache, key, result, 64, epoch)
         return result
     }
