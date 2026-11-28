@@ -83,6 +83,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private val detailDescription = a.text("", 13f)
     private val detailHint = a.text("Select a movie to see details.", 13f, MUTED)
     private val playError = a.text("", 12f, 0xFFFFC4C4.toInt()).apply { visibility = View.GONE }
+    private val favoriteButton = a.action("Favorite", "Add to favorites") { toggleFavorite() }.apply { visibility = View.GONE }
     private lateinit var searchInput: EditText
     private val clearSearch = a.action("Clear", "Clear movie search") { clearSearchQuery() }.quiet().apply { visibility = View.GONE }
     private var closed = false
@@ -119,7 +120,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
 
     /** One row of the browse list: a top-level title, one drill-down row, or one entry of a show's flat episode list. */
     private sealed interface VodRow {
-        data class TitleRow(val movie: VodMovie) : VodRow
+        data class TitleRow(val movie: VodMovie, val fav: Boolean = false) : VodRow
         data class DetailRow(val row: VodDetailRow) : VodRow
         data class FlatEpisodeRow(val movie: VodMovie, val episode: Int) : VodRow
     }
@@ -230,7 +231,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             add(detailPoster, height = a.dp(250)); gap(10)
             add(detailName); gap(6); add(detailMeta); gap(4); add(detailGenres); gap(8)
             addView(ScrollView(a).apply { isFocusable = false; addView(detailDescription) }, LinearLayout.LayoutParams(-1, 0, 1f))
-            gap(10); add(playError); gap(6); add(detailHint)
+            gap(10); add(favoriteButton); gap(10); add(playError); gap(6); add(detailHint)
         }
         fun pane(v: View, weight: Float, gap: Int) {
             body.addView(v, LinearLayout.LayoutParams(0, -1, weight).apply { marginEnd = a.dp(gap) })
@@ -267,10 +268,15 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             try {
                 val result = m.repository.vodCategories(provider)
                 ensureActive(); if (closed || g != generation) return@launch
-                categoryAdapter.submitList(result)
+                // Favorites is a screen-level pseudo-category above the
+                // portal categories, backed by the local store; a portal
+                // with no categories keeps the exact empty behavior it
+                // has always had.
+                val all = if (result.isEmpty()) result else listOf(VodCategory(FAVORITES_CATEGORY_ID, "Favorites")) + result
+                categoryAdapter.submitList(all)
                 if (result.isEmpty()) showEmpty("No VOD on this provider", "This portal does not offer a movie library.")
                 else {
-                    val target = restoredCategoryId?.let { id -> result.firstOrNull { it.id == id } }
+                    val target = restoredCategoryId?.let { id -> all.firstOrNull { it.id == id } }
                     if (target != null) selectCategory(target, restore = true) else selectCategory(result.first())
                 }
             } catch (e: CancellationException) { throw e }
@@ -403,7 +409,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         showEmpty("Loading movies…", busy = true); status.text = "Loading…"
         browseJob?.cancel(); browseJob = a.lifecycleScope.launch {
             try {
-                val first = m.repository.vodMovies(provider, category.id, "*", 1, query)
+                val first = listPage(category, 1, query)
                 ensureActive(); if (closed || g != generation) return@launch
                 applyPage(first, 1)
             } catch (e: CancellationException) { throw e }
@@ -449,7 +455,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         browseJob = a.lifecycleScope.launch {
             try {
                 for (n in 1..upto.coerceIn(1, 50)) {
-                    val result = m.repository.vodMovies(provider, category.id, "*", n, query)
+                    val result = listPage(category, n, query)
                     ensureActive(); if (closed || g != generation) return@launch
                     applyPage(result, n, armPrefetch = false)
                     if (result.movies.isEmpty()) break
@@ -472,6 +478,38 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         if (total >= 0 && movies.size >= total) return
         loadPage(page + 1, generation)
     }
+    /** True when [movie] is in this provider's local favorites store. */
+    private fun isFavorite(movie: VodMovie): Boolean =
+        m.vodFavorites.any { it.providerId == provider.id && it.movie.id == movie.id }
+
+    /** Top-level rows for the current movies, each carrying its favorite flag so a toggle rebinds the changed row's marker. */
+    private fun titleRows(): List<VodRow> = movies.map { VodRow.TitleRow(it, isFavorite(it)) }
+
+    /**
+     * The Favorites view's single page, built from the local store —
+     * no portal data is loaded for it. An active search query filters
+     * the snapshots by name, Live-style.
+     */
+    private fun favoritesPage(): VodPage {
+        var list = vodFavoritesFor(m.vodFavorites, provider.id)
+        if (searchQuery.isNotBlank()) list = list.filter { it.name.contains(searchQuery, ignoreCase = true) }
+        return VodPage(list, list.size, list.size)
+    }
+
+    /**
+     * One top-level list page for [category]: the Favorites
+     * pseudo-category serves the local store page, every real
+     * category fetches from the portal exactly as it always has.
+     * The sentinel id never leaves the device.
+     */
+    private suspend fun listPage(category: VodCategory, page: Int, query: String): VodPage =
+        if (category.id == FAVORITES_CATEGORY_ID) favoritesPage()
+        else m.repository.vodMovies(provider, category.id, "*", page, query)
+
+    /** The category id drill-down calls carry: "*" (all categories) from the Favorites view — a snapshot has no home category — the real category otherwise. */
+    private fun drillCategoryId(): String =
+        selectedCategory?.takeIf { it.id != FAVORITES_CATEGORY_ID }?.id ?: "*"
+
     private fun loadPage(next: Int, g: Int) {
         val category = selectedCategory ?: return
         val query = searchQuery
@@ -483,7 +521,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         browseJob?.cancel()
         browseJob = a.lifecycleScope.launch {
             try {
-                val result = m.repository.vodMovies(provider, category.id, "*", next, query)
+                val result = listPage(category, next, query)
                 ensureActive(); if (closed || g != generation) return@launch
                 applyPage(result, next)
             } catch (e: CancellationException) { throw e }
@@ -498,7 +536,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private fun applyPage(result: VodPage, next: Int, armPrefetch: Boolean = true) {
         page = next; total = result.totalItems; pageSize = result.pageSize; lastPageCount = result.movies.size
         for (movie in result.movies) if (byKey.put(movie.asTitle().key, movie) == null) movies += movie
-        if (drillStack.isEmpty()) rowAdapter.submitList(movies.map { VodRow.TitleRow(it) })
+        if (drillStack.isEmpty()) rowAdapter.submitList(titleRows())
         updateCountStatus()
         if (movies.isEmpty()) showTopEmpty()
         else hideEmpty()
@@ -506,15 +544,19 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
     /** The top level's empty state: a fruitless search says so and points at the clear, like Live's "No channels found". */
     private fun showTopEmpty() {
-        if (searchQuery.isNotBlank()) showEmpty("No results for \"$searchQuery\"", "Try another search or clear it.")
-        else showEmpty("No movies here", "This category has no movies to show.")
+        when {
+            searchQuery.isNotBlank() -> showEmpty("No results for \"$searchQuery\"", "Try another search or clear it.")
+            selectedCategory?.id == FAVORITES_CATEGORY_ID -> showEmpty("No favorites yet", "Titles you mark as Favorite will show here.")
+            else -> showEmpty("No movies here", "This category has no movies to show.")
+        }
     }
     private fun updateCountStatus() {
+        val favoritesView = selectedCategory?.id == FAVORITES_CATEGORY_ID
         status.text = when {
             searchQuery.isNotBlank() && total > movies.size -> "${movies.size} of $total results"
             searchQuery.isNotBlank() && movies.isNotEmpty() -> "${movies.size} ${if (movies.size == 1) "result" else "results"}"
-            total > movies.size -> "${movies.size} of $total movies"
-            movies.isNotEmpty() -> "${movies.size} ${if (movies.size == 1) "movie" else "movies"}"
+            total > movies.size -> "${movies.size} of $total ${if (favoritesView) "favorites" else "movies"}"
+            movies.isNotEmpty() -> "${movies.size} ${if (movies.size == 1) (if (favoritesView) "favorite" else "movie") else (if (favoritesView) "favorites" else "movies")}"
             else -> ""
         }
     }
@@ -542,7 +584,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             val jobs = (highest + 1..last).map { n ->
                 async {
                     gate.withPermit {
-                        try { m.repository.vodMovies(provider, category.id, "*", n, query) }
+                        try { listPage(category, n, query) }
                         catch (e: CancellationException) { throw e }
                         catch (_: Exception) { }
                     }
@@ -558,6 +600,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             detailName.text = ""; detailMeta.text = ""; detailGenres.text = ""; detailDescription.text = ""
             a.artwork.show(detailPoster, "", a.dp(200), a.dp(250))
             detailHint.visibility = View.VISIBLE
+            favoriteButton.visibility = View.GONE
             return
         }
         detailName.text = movie.name
@@ -567,6 +610,54 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         detailDescription.text = movie.description
         a.artwork.show(detailPoster, m.repository.artwork(movie.poster), a.dp(200), a.dp(250))
         detailHint.visibility = View.GONE
+        refreshFavoriteButton()
+    }
+    /** The album card's favorite button mirrors the selected title's state in the local store. */
+    private fun refreshFavoriteButton() {
+        val movie = selectedMovie ?: return
+        favoriteButton.visibility = View.VISIBLE
+        if (isFavorite(movie)) {
+            favoriteButton.text = "★ Favorited"; favoriteButton.contentDescription = "Remove from favorites"
+        } else {
+            favoriteButton.text = "Favorite"; favoriteButton.contentDescription = "Add to favorites"
+        }
+    }
+    /**
+     * Toggles the selected title in the local favorites store. The
+     * store persists synchronously, so there is no async state to
+     * unwind: the button and row markers refresh, and in the
+     * Favorites view the list rebuilds from the store at once.
+     */
+    private fun toggleFavorite() {
+        if (closed) return
+        val movie = selectedMovie ?: return
+        m.toggleVodFavorite(provider, movie)
+        refreshFavoriteButton()
+        if (selectedCategory?.id != FAVORITES_CATEGORY_ID) {
+            if (drillStack.isEmpty()) rowAdapter.submitList(titleRows())
+            return
+        }
+        // Favorites view: rebuild the backing list from the store. A
+        // drill in progress keeps its level; Back lands on the
+        // rebuilt list.
+        val removedIndex = movies.indexOfFirst { it.id == movie.id }
+        val fresh = favoritesPage()
+        movies.clear(); byKey.clear()
+        for (entry in fresh.movies) if (byKey.put(entry.asTitle().key, entry) == null) movies += entry
+        page = 1; total = fresh.totalItems; pageSize = fresh.pageSize; lastPageCount = fresh.movies.size
+        if (drillStack.isNotEmpty()) return
+        if (movies.isEmpty()) {
+            rowAdapter.submitList(emptyList())
+            selectMovie(null)
+            showTopEmpty(); updateCountStatus()
+            return
+        }
+        hideEmpty(); rowAdapter.submitList(titleRows()); updateCountStatus()
+        // The toggled title was the selection and just left the list:
+        // land the album card on the nearest remaining row.
+        if (selectedMovie == null || movies.none { it.id == selectedMovie?.id }) {
+            selectMovie(movies[minOf(removedIndex.coerceAtLeast(0), movies.lastIndex)])
+        }
     }
     private fun updateBreadcrumb() {
         val parts = mutableListOf<String>()
@@ -621,7 +712,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         playError.visibility = View.GONE
         if (drillStack.isEmpty()) {
             drillMovie = null
-            val rows = movies.map { VodRow.TitleRow(it) }
+            val rows = titleRows()
             rowAdapter.submitList(rows) { restoreLevelFocus(topFocusTag, rows) }
             updateCountStatus()
             if (movies.isEmpty()) showTopEmpty() else hideEmpty()
@@ -742,7 +833,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         detailJob = a.lifecycleScope.launch {
             try {
                 val first = try {
-                    m.repository.vodSeriesDetailPage(provider, category.id, "*", movie.id, seasonId, episodeId, 1)
+                    m.repository.vodSeriesDetailPage(provider, drillCategoryId(), "*", movie.id, seasonId, episodeId, 1)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     if (!closed && g == generation && drillMovie?.id == movie.id) onError(e)
@@ -786,7 +877,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             while (!pager.done) {
                 if (closed || g != generation || drillMovie?.id != pager.movieId || drillStack.none { it === level }) break
                 val result = try {
-                    m.repository.vodSeriesDetailPage(provider, category.id, "*", pager.movieId, pager.seasonId, pager.episodeId, pager.nextPage)
+                    m.repository.vodSeriesDetailPage(provider, drillCategoryId(), "*", pager.movieId, pager.seasonId, pager.episodeId, pager.nextPage)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { pager.done = true; break }
                 val before = pager.acc.rows.size
@@ -892,7 +983,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             // the level ends, then decide exactly as a complete load did.
             while (files.isEmpty() && more) {
                 val result = try {
-                    m.repository.vodSeriesDetailPage(provider, category.id, "*", movie.id, seasonId, episode.id, page)
+                    m.repository.vodSeriesDetailPage(provider, drillCategoryId(), "*", movie.id, seasonId, episode.id, page)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { failure = e; break }
                 if (closed || g != generation || drillMovie?.id != movie.id) return@startDetailLoad
@@ -955,6 +1046,9 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     override fun restoreFocus(tag: String, parentTag: String?): Boolean {
         if (tag == "field:Search") return searchInput.isShown && searchInput.requestFocus()
         if (tag == "button:Clear movie search") return clearSearch.isShown && clearSearch.requestFocus()
+        // The button's tag keeps its creation-time description, so it
+        // stays "button:Add to favorites" even in the Favorited state.
+        if (tag == "button:Add to favorites") return favoriteButton.isShown && favoriteButton.requestFocus()
         val targetList: RecyclerView
         val position: Int
         when {
@@ -1034,7 +1128,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
                     contentDescription = movie.name
                     thumb.visibility = View.VISIBLE
                     name.text = movie.name
-                    meta.text = listOf(if (movie.isSeries) "Series" else null, movie.year, movie.genres)
+                    meta.text = listOf(if (row.fav) "★ Favorite" else null, if (movie.isSeries) "Series" else null, movie.year, movie.genres)
                         .filter { !it.isNullOrBlank() }.joinToString(" · ")
                     a.artwork.show(thumb, a.model.repository.artwork(movie.poster), a.dp(52), a.dp(72))
                 }
@@ -1065,6 +1159,8 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
 
     private companion object {
+        /** Id of the screen-level Favorites pseudo-category, backed by the local store; it is never sent anywhere. */
+        const val FAVORITES_CATEGORY_ID = "favorites"
         /** Typing pause before a search fires; each search is a portal call, so it waits longer than Live's in-memory filter. */
         const val SEARCH_DEBOUNCE_MS = 400L
         /**
