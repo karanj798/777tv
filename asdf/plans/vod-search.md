@@ -202,3 +202,64 @@ contacted):
 - A query with no matches shows "No results" with the clear hint.
 - Play a result partway: it does not appear in Continue Watching
   (standing rule), and there is still no Play button.
+
+## Outcome
+
+Shipped 2026-11-28. Implementation `30aaec3` on
+`feature/vod-search`, code-review fixes `488f402`, re-review fixes
+`2c646bb`, merged to main as `9ce5337` and pushed (main + feature
+branch).
+
+- **Mechanism, as evidenced:** `vodBrowseParams` appends the
+  client's `search` entry only while a query is active, so browse
+  and drill requests are byte-identical to before;
+  `Repository.vodMovies` threads the query with a per-query
+  in-memory page-cache segment (never logged or persisted);
+  VodScreen's field is Live's construction (hint "Search movies and
+  shows", Clear beside it), the portal trigger rule applies
+  (≥3 chars, 400 ms network debounce, empty exits to browse), and
+  results share the browse paging state — same list, album card,
+  drill-down, Back and prefetch. Category switches re-run the
+  active search; the breadcrumb shows `Category · "query"` at the
+  top level; the query is saved and restored with the browse state.
+- **Reviews:** @security-reviewer PASS (fixtures synthetic; the
+  query flows only to the provider's own portal, the in-memory
+  cache key, and the plan-approved saved-state bundle; no new
+  permissions or persistence). @code-reviewer took three rounds:
+  round 1 requested drill gating instead of drill destruction,
+  category-switch query sync (one fetch, no divergence), and
+  field-aware focus; round 2 closed those and found the
+  pre-category generation race, the drill-load debounce race, and
+  focus-order breadth; the final verification APPROVED all fixes
+  (decisions 8–9 record the adopted behaviors).
+- **Tests:** full app compiles clean on the kotlinc cluster.
+  Pure-JVM 74/74: VodSearchTest 5/5 (new — exact browse/search
+  param maps with key order pinned, drill params carry no search
+  entry, FakePortal request counting for end-to-end search paging
+  and per-query caching, parseVodPage totals), StalkerVodTest
+  27/27, StalkerSessionTest 11/11, StalkerFetchTest 4/4,
+  AudioLanguageTest 3/3, GuideTest 3/3, QueryOptimizationTest 6/6,
+  ProgressRecordingTest 4/4, ProtocolTest 6/6, VideoPictureTest
+  5/5. The MockWebServer suites fail with counts identical to
+  pristine main on this VM (environmental — JVM direct TCP
+  denied), not a regression.
+
+APK: ~/workspace/777tv-0.14.1-dev.apk rebuilt via the manual
+pipeline (kotlinc → d8 → swap classes3.dex → zipalign →
+apksigner), 6,416,040 bytes, SHA-256
+559fb219208fcbc7f5d21d69a83144df07970d75c51edc08c7eb4f55a39f8fef.
+`verify-apk.sh`: APK GATE: PASS (signer f693872b…, zipalign OK,
+resources.arsc Stored, manifest xyz.billybishop4.fleet.tv.dev,
+11,912 defined classes). App-dex parity 656 → 659 defined
+classes: +2 synthetic lambdas and the new `onSearchText` debounce
+coroutine; the one "missing" class is the selectCategory
+coroutine renumbered 2 → 3 by the insertion — every delta
+explained, no class lost. Only classes3.dex changed; all other
+entries byte-identical to the previous build.
+
+TV check is Karan's: in the VOD tab, search a title in the current
+category (3+ letters) — results in the list, album card follows
+focus, breadcrumb quotes the query; a series result drills and
+Back returns to the results; Clear restores the browse list; a
+no-match query shows "No results"; a part-played result stays out
+of Continue Watching and there is still no Play button.
