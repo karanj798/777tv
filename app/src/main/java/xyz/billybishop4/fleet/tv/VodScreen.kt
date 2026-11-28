@@ -355,7 +355,14 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
      * [pushLevel]) — so this only ever runs at the top level.
      */
     private fun applySearch(query: String) {
-        if (closed || query == searchQuery || drillStack.isNotEmpty()) return
+        // No category yet (the field is live while categories load):
+        // applying would bump the generation, silently kill the
+        // categories job, and strand the screen on its loading state.
+        // The typed query is not lost — the first category selection
+        // syncs it from the field. A drill load in flight likewise
+        // outranks a search: entering a level discards pending typing
+        // (startDetailLoad), so a search never aborts a drill.
+        if (closed || query == searchQuery || drillStack.isNotEmpty() || detailBusy || selectedCategory == null) return
         searchQuery = query
         loadFirstPage(++generation)
         updateBreadcrumb()
@@ -691,8 +698,9 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         // would push a duplicate level. Title rows are not in the list
         // while drilling, so this only guards re-entry.
         if (drillStack.isNotEmpty()) return
-        // A tap to play outranks background page warming and drill paging.
-        prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel()
+        // A tap to play outranks background page warming, drill paging
+        // and any search typing still inside its debounce.
+        prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel(); searchJob?.cancel()
         playError.visibility = View.GONE
         when (vodRowFlow(movie)) {
             VodRowFlow.PLAY -> playMovie(movie, 0)
@@ -722,6 +730,10 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         onFirst: suspend (VodDetailAccumulator, Boolean) -> Unit,
     ) {
         val category = selectedCategory ?: return
+        // A drill begins here, not at pushLevel: pending search typing
+        // is discarded now, so its debounce cannot fire mid-load and
+        // abort the drill it raced.
+        searchJob?.cancel(); resetFieldToQuery()
         detailJob?.cancel(); pagerJob?.cancel()
         val id = ++detailLoadId
         detailBusy = true
@@ -899,7 +911,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     /** Guarded entry for plays started outside a play job (row clicks). Steps already inside a job call [launchWatch] instead. */
     private fun playMovie(movie: VodMovie, episode: Int) {
         if (closed || playJob?.isActive == true) return
-        prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel()
+        prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel(); searchJob?.cancel()
         playError.visibility = View.GONE
         playJob = a.lifecycleScope.launch { launchWatch(movie, episode) }
     }
@@ -928,9 +940,14 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private fun hideEmpty() { empty.visibility = View.GONE; list.visibility = View.VISIBLE }
     override fun update() {}
     override fun focusTarget(): View? {
-        // Like Live: with a search showing no results, the field is
-        // where the user needs to be, not the category list.
-        if (empty.isShown && searchQuery.isNotBlank()) return searchInput
+        // Live's order for the empty states: nothing while busy, the
+        // state's own action when it has one, then — for a search
+        // showing no results — the field, where the user needs to be.
+        if (empty.isShown) {
+            if (emptyProgress.isShown) return null
+            emptyAction.takeIf { it.isShown }?.let { return it }
+            if (searchQuery.isNotBlank()) return searchInput
+        }
         if (categoryAdapter.itemCount > 0) categories.findViewHolderForAdapterPosition(0)?.itemView?.takeIf { it.isShown }?.let { return it }
         if (rowAdapter.itemCount > 0) list.findViewHolderForAdapterPosition(0)?.itemView?.takeIf { it.isShown }?.let { return it }
         return emptyAction.takeIf { it.isShown }
