@@ -97,6 +97,8 @@ class StalkerClient(
         const val MIN_HANDSHAKE_INTERVAL_MS: Long = 2000
         /** How many providers keep a reusable session; beyond this the least recently used session is forgotten. */
         const val SESSION_CACHE_SIZE: Int = 4
+        /** How long a period-wide get_epg_info fallback response is reused per provider; matches the Repository guide cache TTL. */
+        const val EPG_FALLBACK_CACHE_MS: Long = 300_000
         /**
          * Backstop bound on pages fetched for one series drill-down
          * level. Termination is data-driven (see VodDetailAccumulator);
@@ -111,6 +113,10 @@ class StalkerClient(
     // Only touched while holding the operations mutex, which every session does.
     private var lastHandshakeAtMs: Long? = null
     private val sessions = LruMap<Provider, Session>(SESSION_CACHE_SIZE) { it.invalidate() }
+    // Period-wide get_epg_info fallback responses (raw result + fetch time),
+    // keyed by provider hash. Only touched inside session(), i.e. while
+    // holding the operations mutex, like the session state above.
+    private val epgInfoCache = mutableMapOf<Int, Pair<Long, Any>>()
     private suspend fun <T> session(provider: Provider, block: suspend Session.() -> T): T = operations.withLock {
         val p = validatedPortal(provider)
         repeat(2) { attempt ->
@@ -143,19 +149,25 @@ class StalkerClient(
         val result = try { call("itv", "get_short_epg", mapOf("ch_id" to channel.id, "size" to "8")) }
         catch (e: HttpFailure) {
             if (e.status !in listOf(400, 404, 405, 501)) throw e
-            call("itv", "get_epg_info", mapOf("period" to "2"))
+            // The fallback is period-wide (the portal's own client sends no
+            // ch_id), so cache the raw response per provider and parse each
+            // channel's rows locally from it instead of refetching per channel.
+            val key = p.hashCode()
+            val cached = epgInfoCache[key]
+            if (cached != null && nowMs() - cached.first < EPG_FALLBACK_CACHE_MS) cached.second
+            else call("itv", "get_epg_info", mapOf("period" to "2")).also { epgInfoCache[key] = nowMs() to it }
         }
         parseGuide(result, channel.id, p.timezone)
     }
-    suspend fun watch(provider: Provider, channel: Channel, refresh: Boolean): Watch = session(provider) {
-        val current = if (refresh) channels().find { it.id == channel.id }
-            ?: throw UserMessage("This channel is no longer in the portal. Refresh the channels.") else channel
-        val response = call("itv", "create_link", mapOf("cmd" to current.command, "series" to "0", "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0") +
+    /** Auth-only connectivity check: one empty session operation, so session creation performs exactly handshake + get_profile. */
+    suspend fun probe(provider: Provider) { session(provider) { } }
+    suspend fun watch(provider: Provider, channel: Channel): Watch = session(provider) {
+        val response = call("itv", "create_link", mapOf("cmd" to channel.command, "series" to "0", "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0") +
             provider.pin.takeIf { it.isNotBlank() }?.let { mapOf("pin" to it) }.orEmpty())
         val command = (response as? JSONObject)?.optString("cmd").orEmpty()
         val media = playableUrl(command) ?: throw UserMessage("The portal did not return a playable HTTP channel link.")
-        Watch(Title(current.id, current.name, "channel"), Stream(current.name, media),
-            headers = mapOf("User-Agent" to agent, "Referer" to address.referer), live = true, provider = provider, channel = current)
+        Watch(Title(channel.id, channel.name, "channel"), Stream(channel.name, media),
+            headers = mapOf("User-Agent" to agent, "Referer" to address.referer), live = true, provider = provider, channel = channel)
     }
     suspend fun vodCategories(provider: Provider): List<VodCategory> = session(provider) { vodCategories() }
     suspend fun vodGenres(provider: Provider, category: VodCategory): List<VodCategory> = session(provider) { vodGenres(category) }

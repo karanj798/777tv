@@ -332,7 +332,7 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
                     ensureActive(); if (!closed && selectedId == c.identity) showGuide(programs, "No schedule provided for this channel.")
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { if (!closed && selectedId == c.identity) showGuide(emptyList(), "Schedule unavailable. Playback can continue.") }
-                delay(60000)
+                delay(300000)
             }
         }
     }

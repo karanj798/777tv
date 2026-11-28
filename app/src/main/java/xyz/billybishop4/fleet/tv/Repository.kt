@@ -17,10 +17,11 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
     private val guideCache = linkedMapOf<String, Pair<Long, List<GuideProgram>>>()
     private val vodCategoryCache = linkedMapOf<String, List<VodCategory>>()
     private val vodPageCache = linkedMapOf<String, VodPage>()
+    private val vodDrillPageCache = linkedMapOf<String, VodDetailPage>()
     private val stalker = StalkerClient(http)
 
     fun refresh() {
-        synchronized(cacheLock) { cacheEpoch++; catalogCache.clear(); homeCache.clear(); searchCache.clear(); metaCache.clear(); metaTokens.clear(); guideCache.clear(); vodCategoryCache.clear(); vodPageCache.clear() }
+        synchronized(cacheLock) { cacheEpoch++; catalogCache.clear(); homeCache.clear(); searchCache.clear(); metaCache.clear(); metaTokens.clear(); guideCache.clear(); vodCategoryCache.clear(); vodPageCache.clear(); vodDrillPageCache.clear() }
         client.refresh()
     }
     private fun <K, V> remember(cache: MutableMap<K, V>, key: K, value: V, capacity: Int, epoch: Int) = synchronized(cacheLock) {
@@ -89,7 +90,22 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         if (cache != null) runCatching { cache.write(provider, catalog) }
         catalog.channels
     }
-    suspend fun liveWatch(p: Provider, c: Channel, refresh: Boolean = false): Watch = withContext(Dispatchers.Default) { stalker.watch(p, c, refresh) }
+    /** Auth-only provider connectivity check (handshake + get_profile); no catalog is fetched. */
+    suspend fun probe(p: Provider) { withContext(Dispatchers.Default) { stalker.probe(p) } }
+    /**
+     * Live playback link for [c]. With [refresh] (the playback-retry path)
+     * the channel's current command is resolved through [channels] — the
+     * disk catalog cache — instead of a live catalog fetch inside the
+     * portal session: the common retry costs exactly one create_link, and
+     * a cache miss fetches the catalog once through the shared cache path.
+     */
+    suspend fun liveWatch(p: Provider, c: Channel, refresh: Boolean = false): Watch = withContext(Dispatchers.Default) {
+        if (!refresh) return@withContext stalker.watch(p, c)
+        val resolved = channels(p).find { it.id == c.id }
+            ?: channels(p, forceRefresh = true).find { it.id == c.id }
+            ?: throw UserMessage("This channel is no longer in the portal. Refresh the channels.")
+        stalker.watch(p, resolved)
+    }
     /**
      * Portal VOD browsing, cached in memory for this session only; VOD pages
      * are never written to disk. Keys carry the provider's hash (like the
@@ -112,9 +128,15 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         remember(vodPageCache, key, result, 64, epoch)
         return result
     }
-    /** One page of one series drill-down level, uncached: drill loads are short, one-off walks, and the portal session underneath is already reused. */
-    suspend fun vodSeriesDetailPage(p: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0", page: Int): VodDetailPage =
-        withContext(Dispatchers.Default) { stalker.vodSeriesDetailPage(p, categoryId, genreId, movieId, seasonId, episodeId, page) }
+    /** One page of one series drill-down level, cached in memory for this session like VOD list pages, so backing out of a season and re-entering it does not refetch its pages. */
+    suspend fun vodSeriesDetailPage(p: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0", page: Int): VodDetailPage {
+        val key = "${p.hashCode()}/drill/$categoryId/$genreId/$movieId/$seasonId/$episodeId/$page"
+        val (cached, epoch) = synchronized(cacheLock) { vodDrillPageCache[key] to cacheEpoch }
+        if (cached != null) return cached
+        val result = withContext(Dispatchers.Default) { stalker.vodSeriesDetailPage(p, categoryId, genreId, movieId, seasonId, episodeId, page) }
+        remember(vodDrillPageCache, key, result, 64, epoch)
+        return result
+    }
     suspend fun vodWatch(p: Provider, movie: VodMovie, episode: Int = 0): Watch = withContext(Dispatchers.Default) { stalker.vodWatch(p, movie, episode) }
     suspend fun guide(p: Provider, c: Channel): List<GuideProgram> {
         val key = "${p.hashCode()}/${c.id}"
