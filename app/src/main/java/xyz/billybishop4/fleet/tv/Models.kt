@@ -38,15 +38,41 @@ data class Channel(val id: String, val name: String, val url: String, val group:
     val searchName = name.lowercase(java.util.Locale.ROOT)
 }
 data class GuideProgram(val name: String, val startMs: Long, val endMs: Long, val description: String = "")
-/** A Stalker portal VOD category or genre; both lists share the id/title shape. */
-data class VodCategory(val id: String, val title: String)
-/** One movie row from a portal VOD list. [command] is the portal's opaque play command, only ever sent back to that portal's create_link as data. */
+/** A Stalker portal VOD category or genre; both lists share the id/title shape. [alias] is set on categories: the portal's genre call is keyed by it. */
+data class VodCategory(val id: String, val title: String, val alias: String = "")
+/**
+ * One row from a portal VOD list. [command] is the portal's opaque play
+ * command, only ever sent back to that portal's create_link as data.
+ * A row is a TV show when the portal marks it as series or carries a
+ * [series] episode-number list: the list itself contains shows alongside
+ * movies, and a show plays by passing the chosen episode number back to
+ * create_link (or by drilling into its seasons/episodes, see VodDetailRow).
+ * [hasFiles] mirrors the portal client's own branch condition: explicitly
+ * false means the row plays in place (with the flat [series] picker when
+ * the list is non-empty); true or unreported means selecting the row
+ * drills into its seasons/episodes/files first.
+ */
 data class VodMovie(val id: String, val name: String, val command: String, val poster: String = "", val year: String = "",
-    val rating: String = "", val description: String = "", val duration: String = "", val genres: String = "") {
-    fun asTitle() = Title(id, name, "movie", year, poster, description = description, rating = rating)
+    val rating: String = "", val description: String = "", val duration: String = "", val genres: String = "",
+    val series: List<Int> = emptyList(), val isSeries: Boolean = false, val hasFiles: Boolean? = null) {
+    fun asTitle() = Title(id, name, if (isSeries) "series" else "movie", year, poster, description = description, rating = rating)
 }
 /** One page of a portal VOD list; [pageSize] is the portal-reported page capacity, 0 when it does not report one. [totalItems] is -1 when the portal reports no usable total. */
 data class VodPage(val movies: List<VodMovie>, val totalItems: Int, val pageSize: Int)
+/** How selecting a VOD list row proceeds: play in place, pick an episode from the row's flat episode list first, or drill into seasons/episodes/files. */
+enum class VodRowFlow { PLAY, EPISODE_PICKER, DRILL }
+/** Which level of a series drill-down a VodDetailRow belongs to, from the portal's own row flags. */
+enum class VodDetailKind { SEASON, EPISODE, FILE }
+/**
+ * One row of a series drill-down (the vod get_ordered_list follow-up with
+ * movie_id/season_id/episode_id): a season to open, an episode to open, or
+ * a playable file. [command] is set on files only and is only ever sent
+ * back to that portal's create_link as data. [seriesNumber] is the
+ * episode's number within its season, on episode rows.
+ */
+data class VodDetailRow(val id: String, val name: String, val kind: VodDetailKind, val command: String = "", val seriesNumber: Int = 0)
+/** One page of a series drill-down list; same total/page-size conventions as VodPage. */
+data class VodDetailPage(val rows: List<VodDetailRow>, val totalItems: Int, val pageSize: Int)
 data class Watch(val title: Title, val stream: Stream, val episode: Episode? = null, val headers: Map<String, String> = emptyMap(), val live: Boolean = false,
     val provider: Provider? = null, val channel: Channel? = null)
 

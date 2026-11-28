@@ -159,14 +159,20 @@ class StalkerCacheTest {
         }
     }
 
-    @Test fun `handshakes are spaced by the minimum interval across operations`() {
+    @Test fun `sessions are reused per provider and handshakes stay spaced across providers`() {
         runBlocking {
             Portal().use { f ->
                 val now = AtomicLong(0); val delays = CopyOnWriteArrayList<Long>()
                 val client = StalkerClient(Http(), nowMs = { now.get() }, delayMs = { ms -> delays += ms; now.addAndGet(ms) })
                 client.channels(f.provider())
                 assertTrue(delays.isEmpty())
+                // Same provider again: the cached session is reused, so no
+                // second handshake and no spacing delay at all.
                 client.channels(f.provider())
+                assertEquals(1, f.handshakes)
+                assertTrue(delays.isEmpty())
+                // A different provider does handshake, spaced from the last one.
+                client.channels(f.provider().copy(mac = "00:1A:79:00:00:02"))
                 assertEquals(2, f.handshakes)
                 assertEquals(listOf(StalkerClient.MIN_HANDSHAKE_INTERVAL_MS), delays.toList())
             }

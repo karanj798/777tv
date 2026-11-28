@@ -15,9 +15,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 class HttpFailure(val status: Int) : IOException("Server returned $status")
 
-/** Bounded requests; cancellation disconnects the socket, not just its caller. */
-class Http {
-    suspend fun text(url: String, method: String = "GET", timeout: Int = 20000,
+/** Bounded requests; cancellation disconnects the socket, not just its caller. Open so tests can substitute an in-memory transport. */
+open class Http {
+    open suspend fun text(url: String, method: String = "GET", timeout: Int = 20000,
         headers: Map<String, String> = emptyMap()): String = suspendCancellableCoroutine { continuation ->
         val connection = AtomicReference<HttpURLConnection?>()
         val future = AtomicReference<Future<*>?>()
@@ -66,7 +66,7 @@ class Http {
         })
     }
     /** Follows redirects like [text] but returns only the final address; the body is never read. */
-    suspend fun finalUrl(url: String, timeout: Int = 15000,
+    open suspend fun finalUrl(url: String, timeout: Int = 15000,
         headers: Map<String, String> = emptyMap()): String = suspendCancellableCoroutine { continuation ->
         val connection = AtomicReference<HttpURLConnection?>()
         val future = AtomicReference<Future<*>?>()

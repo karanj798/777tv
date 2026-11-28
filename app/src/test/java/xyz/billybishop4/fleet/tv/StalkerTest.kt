@@ -52,11 +52,15 @@ class StalkerTest {
                         }
                         "get_epg_info" -> """{"data":{"1":[{"name":"Fallback news","start_timestamp":1700000000,"stop_timestamp":1700003600}]}}"""
                         "get_genres" -> """[{"id":"1","title":"News"}]"""
+                        "get_categories" -> """[{"id":"3","title":"Movies","alias":"movies"},{"id":"*","title":"All"}]"""
+                        "get_genres_by_category_alias" -> """[{"id":"*","title":"*"},{"id":"11","title":"Comedy"}]"""
                         "get_all_channels", "get_ordered_list" -> {
                             if (staleTotal && action == "get_all_channels") return MockResponse().setBody("""{"js":{"total_items":3,"max_page_items":1,"data":[{"id":"1","name":"A","cmd":"ffmpeg http://localhost/ch/1"},{"id":"2","name":"B","cmd":"ffmpeg http://localhost/ch/2"}]}}""")
                             if (unsupportedList && action == "get_all_channels") return MockResponse().setResponseCode(404)
                             val page = if (paged && action == "get_ordered_list") q.queryParameter("p")!!.toInt() else 1
-                            """{"total_items":${if (paged) 2 else 1},"max_page_items":1,"data":[{"id":"$page","name":"News $page","tv_genre_id":"1","logo":"logos/news.png","cmd":"ffmpeg http://localhost/ch/$page"}]}"""
+                            if (action == "get_ordered_list" && q.queryParameter("type") == "vod")
+                                vodBody(q.queryParameter("movie_id") ?: "0", q.queryParameter("season_id") ?: "0", q.queryParameter("episode_id") ?: "0")
+                            else """{"total_items":${if (paged) 2 else 1},"max_page_items":1,"data":[{"id":"$page","name":"News $page","tv_genre_id":"1","logo":"logos/news.png","cmd":"ffmpeg http://localhost/ch/$page"}]}"""
                         }
                         "create_link" -> JSONObject().put("cmd", if (invalidMedia) "ffmpeg udp://unsafe:1234" else "ffmpeg ${server.url("/media/live.m3u8?token=signed")}").toString()
                         else -> return MockResponse().setResponseCode(404)
@@ -65,6 +69,13 @@ class StalkerTest {
                 }
             }
             server.start()
+        }
+        /** One vod get_ordered_list level, shaped like the portal's own responses: list, seasons, episodes, files. */
+        fun vodBody(movieId: String, seasonId: String, episodeId: String): String = when {
+            episodeId != "0" -> """{"total_items":1,"max_page_items":14,"data":[{"id":"71","name":"Episode 1 file","is_file":1,"cmd":"/media/file_71.mpg"}]}"""
+            seasonId != "0" -> """{"total_items":2,"max_page_items":14,"data":[{"id":"61","name":"Episode 1","is_episode":1,"series_number":1,"series":[1,2]},{"id":"62","name":"Episode 2","is_episode":1,"series_number":2,"series":[1,2]}]}"""
+            movieId != "0" -> """{"total_items":2,"max_page_items":14,"data":[{"id":"51","name":"Season 1","is_season":1,"season_number":1},{"id":"52","name":"Season 2","is_season":1,"season_number":2}]}"""
+            else -> """{"total_items":2,"max_page_items":14,"data":[{"id":"7","name":"A Movie","is_movie":1,"has_files":"0","cmd":"/media/7.mpg"},{"id":"41","name":"A Show","is_movie":1,"is_series":1,"has_files":"1","series":[1,2],"cmd":"/media/41.mpg"}]}"""
         }
         fun provider() = Provider("p", "Test", server.url("/stalker_portal/c/").toString(), mac = "00:1A:79:00:00:01")
         fun bareProvider() = Provider("p", "Test", server.url("/").toString(), mac = "00:1A:79:00:00:01")
@@ -111,7 +122,8 @@ class StalkerTest {
             assertTrue(watch.live); assertTrue(watch.stream.url.contains("/media/live.m3u8?token=signed"))
             assertNull(watch.headers["Cookie"]); assertNull(watch.headers["Authorization"])
             assertEquals(c.command, f.requests.last().requestUrl!!.queryParameter("cmd"))
-            assertEquals(2, f.tokens)
+            // Channels and watch share one session now: a single handshake.
+            assertEquals(1, f.tokens)
         }
     }
     @Test fun `discovery addresses follow redirects then ancestors without repeating endpoints`() {
@@ -195,8 +207,74 @@ class StalkerTest {
             val client=StalkerClient(Http());val p=f.provider();val c=Channel("1","News","",command="ffmpeg http://localhost/ch/1")
             awaitAll(async { client.guide(p,c) },async { client.watch(p,c,false) })
             val actions=f.requests.map { it.requestUrl!!.queryParameter("action") }
-            assertEquals(2,f.tokens);assertEquals(listOf(0,3),actions.indices.filter { actions[it]=="handshake" })
+            // Serialized operations share the one authenticated session.
+            assertEquals(1,f.tokens);assertEquals(listOf(0),actions.indices.filter { actions[it]=="handshake" })
             assertTrue("create_link" in actions);assertTrue("get_short_epg" in actions)
+        }
+    }
+    @Test fun `vod list sends the portal client parameter shape and parses series rows`() = runBlocking {
+        Portal().use { f ->
+            val client = StalkerClient(Http())
+            val page = client.vodList(f.provider(), "3", "*", 1)
+            val request = f.requests.single { it.requestUrl!!.queryParameter("action") == "get_ordered_list" }
+            for ((key, value) in mapOf("movie_id" to "0", "season_id" to "0", "episode_id" to "0", "category" to "3", "genre" to "*", "sortby" to "added", "fav" to "0", "hd" to "0", "not_ended" to "0", "p" to "1"))
+                assertEquals(value, request.requestUrl!!.queryParameter(key))
+            assertEquals(2, page.movies.size)
+            assertEquals(false, page.movies[0].hasFiles)
+            assertEquals(VodRowFlow.PLAY, vodRowFlow(page.movies[0]))
+            val show = page.movies[1]
+            assertTrue(show.isSeries); assertEquals(listOf(1, 2), show.series); assertEquals(true, show.hasFiles)
+            assertEquals(VodRowFlow.DRILL, vodRowFlow(show))
+            assertEquals(1, f.tokens)
+        }
+    }
+    @Test fun `vod genres by alias and list share one session`() = runBlocking {
+        Portal().use { f ->
+            val client = StalkerClient(Http())
+            val genres = client.vodGenres(f.provider(), VodCategory("3", "Movies", "movies"))
+            assertEquals(listOf("*", "11"), genres.map { it.id })
+            val request = f.requests.single { it.requestUrl!!.queryParameter("action") == "get_genres_by_category_alias" }
+            assertEquals("movies", request.requestUrl!!.queryParameter("cat_alias"))
+            // The category switch's second call reuses the same session.
+            assertEquals(2, client.vodList(f.provider(), "3", "*", 1).movies.size)
+            assertEquals(1, f.tokens)
+        }
+    }
+    @Test fun `vod drill down walks seasons episodes and files in one session`() = runBlocking {
+        Portal().use { f ->
+            val client = StalkerClient(Http()); val p = f.provider()
+            val seasons = client.vodSeriesDetail(p, "3", "*", "41")
+            assertEquals(listOf(VodDetailKind.SEASON, VodDetailKind.SEASON), seasons.map { it.kind })
+            assertEquals(listOf("51", "52"), seasons.map { it.id })
+            val episodes = client.vodSeriesDetail(p, "3", "*", "41", seasonId = "51")
+            assertEquals(listOf(VodDetailKind.EPISODE, VodDetailKind.EPISODE), episodes.map { it.kind })
+            assertEquals(listOf(1, 2), episodes.map { it.seriesNumber })
+            val files = client.vodSeriesDetail(p, "3", "*", "41", seasonId = "51", episodeId = "61")
+            assertEquals(VodDetailKind.FILE, files.single().kind)
+            assertEquals("/media/file_71.mpg", files.single().command)
+            assertEquals(1, f.tokens)
+        }
+    }
+    @Test fun `vod watch sends the chosen episode and scopes the title id by episode`() = runBlocking {
+        Portal().use { f ->
+            val client = StalkerClient(Http())
+            val show = VodMovie("41", "A Show", "/media/41.mpg", isSeries = true, series = listOf(1, 2), hasFiles = false)
+            val watch = client.vodWatch(f.provider(), show, 2)
+            val request = f.requests.single { it.requestUrl!!.queryParameter("action") == "create_link" }
+            assertEquals("2", request.requestUrl!!.queryParameter("series"))
+            assertEquals("/media/41.mpg", request.requestUrl!!.queryParameter("cmd"))
+            assertEquals("p:41:2", watch.title.id)
+            assertEquals(1, f.tokens)
+        }
+    }
+    @Test fun `expired vod session re-authenticates exactly once and is then reused`() = runBlocking {
+        Portal().use { f ->
+            f.expire = 1
+            val client = StalkerClient(Http())
+            assertEquals(2, client.vodList(f.provider(), "3", "*", 1).movies.size)
+            assertEquals(2, f.tokens)
+            client.vodList(f.provider(), "3", "*", 1)
+            assertEquals(2, f.tokens)
         }
     }
 }

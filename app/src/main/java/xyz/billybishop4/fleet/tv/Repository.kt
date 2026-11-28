@@ -105,11 +105,11 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         remember(vodCategoryCache, key, result, 8, epoch)
         return result
     }
-    suspend fun vodGenres(p: Provider, categoryId: String): List<VodCategory> {
-        val key = "${p.hashCode()}/$categoryId"
+    suspend fun vodGenres(p: Provider, category: VodCategory): List<VodCategory> {
+        val key = "${p.hashCode()}/${category.id}"
         val (cached, epoch) = synchronized(cacheLock) { vodGenreCache[key] to cacheEpoch }
         if (cached != null) return cached
-        val result = withContext(Dispatchers.Default) { stalker.vodGenres(p, categoryId) }
+        val result = withContext(Dispatchers.Default) { stalker.vodGenres(p, category) }
         remember(vodGenreCache, key, result, 32, epoch)
         return result
     }
@@ -121,7 +121,10 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         remember(vodPageCache, key, result, 64, epoch)
         return result
     }
-    suspend fun vodWatch(p: Provider, movie: VodMovie): Watch = withContext(Dispatchers.Default) { stalker.vodWatch(p, movie) }
+    /** One series drill-down level, uncached: it is a short, one-off walk, and the portal session underneath is already reused. */
+    suspend fun vodSeriesDetail(p: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0"): List<VodDetailRow> =
+        withContext(Dispatchers.Default) { stalker.vodSeriesDetail(p, categoryId, genreId, movieId, seasonId, episodeId) }
+    suspend fun vodWatch(p: Provider, movie: VodMovie, episode: Int = 0): Watch = withContext(Dispatchers.Default) { stalker.vodWatch(p, movie, episode) }
     suspend fun guide(p: Provider, c: Channel): List<GuideProgram> {
         val key = "${p.hashCode()}/${c.id}"
         val (cached, epoch) = synchronized(cacheLock) { guideCache[key] to cacheEpoch }
