@@ -134,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
                         {'type':'movie','id':'featured','name':'Featured','extra':[{'name':'genre','options':['Action','Comedy']}]}]})
                 if kind=='cinemeta':
                     return self.send({'id':'com.linvo.cinemeta','version':'1.0.0','name':'Fixture Cinemeta','types':['movie','series'],'resources':['catalog','meta'],'catalogs':[{'type':t,'id':'top','name':'Popular','extra':[{'name':'search'},{'name':'skip'}]} for t in ['movie','series']]})
-                return self.send({'id':'billybishop.gdrive' if kind=='gdrive' else 'fixture.extra','version':'1.0.0','name':'Fixture GDrive' if kind=='gdrive' else 'Fixture Extra','types':['movie','series'],'resources':['stream'],'catalogs':[]})
+                return self.send({'id':'fixture.streams' if kind=='streams' else 'fixture.extra','version':'1.0.0','name':'Fixture Streams' if kind=='streams' else 'Fixture Extra','types':['movie','series'],'resources':['stream'],'catalogs':[]})
             if len(parts)<6:return self.send({'error':'not found'},status=404)
             resource,media_type=parts[3:5];identifier=parts[5].removesuffix('.json')
             if resource=='catalog':
@@ -175,16 +175,16 @@ class Handler(BaseHTTPRequestHandler):
                 if state['slow_streams']:time.sleep(1)
                 if state['fail_streams']:return self.send({'error':'fixture streams unavailable'},status=503)
                 if identifier.startswith('browse-navigation-fluidity:'):
-                    return self.send({'streams':[{'name':f'GDrive 1080p source {number:02d}','title':f'Generated navigation source {number:02d}\n{33-number} GB','url':f'http://10.0.2.2:8878/hls/fixture/orig.m3u8?episode={identifier}&source={number}&epoch={state["stream_epoch"]}'} for number in range(1,33)]})
+                    return self.send({'streams':[{'name':f'Streams 1080p source {number:02d}','title':f'Generated navigation source {number:02d}\n{33-number} GB','url':f'http://10.0.2.2:8878/hls/fixture/orig.m3u8?episode={identifier}&source={number}&epoch={state["stream_epoch"]}'} for number in range(1,33)]})
                 if identifier=='browse-header-variants':
                     return self.send({'streams':[{'name':'Header '+label,'title':'Synthetic source '+label,'url':'http://10.0.2.2:8878/hls/fixture/orig.m3u8?source=shared','behaviorHints':{'proxyHeaders':{'request':{'X-Fixture-Source':label}}}} for label in ['first','second']]})
                 if identifier=='browse-no-streams' and state['emptyStreams']:return self.send({'streams':[]})
                 if identifier=='browse-stream-metadata':
                     return self.send({'streams':[
-                        {'name':'GDrive 2160p','title':'A.Very.Long.Fixture.Movie.2026.2160p.UHD.BluRay.Remux.DV.P7.HDR.MULTi.mkv\n55.5 GB\nHEVC · TrueHD Atmos7.1 · English +8 languages\nOriginal video without re-encoding; repackaged with lossless audio','url':'http://10.0.2.2:8878/hls/fixture/orig.m3u8?source=large'},
-                        {'name':'GDrive 1080p','title':'Another.Fixture.Movie.2026.1080p.BluRay.x264.mkv\n8.2 GB\nH264 · AAC · English','url':'http://10.0.2.2:8878/hls/fixture/orig.m3u8?source=small','behaviorHints':{'proxyHeaders':{'request':{'X-Fixture-Source':'small'}}}}]})
+                        {'name':'Streams 2160p','title':'A.Very.Long.Fixture.Movie.2026.2160p.UHD.BluRay.Remux.DV.P7.HDR.MULTi.mkv\n55.5 GB\nHEVC · TrueHD Atmos7.1 · English +8 languages\nOriginal video without re-encoding; repackaged with lossless audio','url':'http://10.0.2.2:8878/hls/fixture/orig.m3u8?source=large'},
+                        {'name':'Streams 1080p','title':'Another.Fixture.Movie.2026.1080p.BluRay.x264.mkv\n8.2 GB\nH264 · AAC · English','url':'http://10.0.2.2:8878/hls/fixture/orig.m3u8?source=small','behaviorHints':{'proxyHeaders':{'request':{'X-Fixture-Source':'small'}}}}]})
                 suffix=f'?episode={identifier}&epoch={state["stream_epoch"]}' if media_type=='series' else ''
-                return self.send({'streams':[{'name':'GDrive 1080p','title':'Fleet test pattern\n12.5 GB','url':'http://10.0.2.2:8878/hls/fixture/orig.m3u8'+suffix},{'name':'GDrive 720p','title':'Fleet compact pattern\n900 MB','url':'http://10.0.2.2:8878/hls/fixture/index.m3u8'+suffix}]})
+                return self.send({'streams':[{'name':'Streams 1080p','title':'Fleet test pattern\n12.5 GB','url':'http://10.0.2.2:8878/hls/fixture/orig.m3u8'+suffix},{'name':'Streams 720p','title':'Fleet compact pattern\n900 MB','url':'http://10.0.2.2:8878/hls/fixture/index.m3u8'+suffix}]})
             return self.send({'error':'not found'},status=404)
         if path in ('/stalker_portal/server/load.php', '/stalker_portal/portal.php'):
             q = parse_qs(u.query)

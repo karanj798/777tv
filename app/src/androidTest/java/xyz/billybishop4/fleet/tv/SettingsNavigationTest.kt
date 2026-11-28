@@ -197,7 +197,7 @@ class SettingsNavigationTest : NativeTestBase() {
         answerReset("button2")
         assertTrue(ui { a.model.addons.any { it.manifestUrl == extra } })
         answerReset("button1")
-        val defaults = setOf("http://10.0.2.2:8878/addons/cinemeta/manifest.json", "http://10.0.2.2:8878/addons/gdrive/manifest.json")
+        val defaults = setOf("http://10.0.2.2:8878/addons/cinemeta/manifest.json", "http://10.0.2.2:8878/addons/streams/manifest.json")
         await { ui { !a.model.busy && a.model.addons.map { it.manifestUrl }.toSet() == defaults && a.hasWindowFocus() } }
         assertEquals(defaults, ui { Store(a).addons().getOrThrow().map { it.manifestUrl }.toSet() })
         assertTrue(ui { a.model.addons.all { it.enabled } })

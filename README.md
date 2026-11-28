@@ -40,12 +40,12 @@ are excluded from Git.
 - Encrypted provider/add-on configuration using Android Keystore, bounded
   artwork and channel caches, recycled lists and one shared player.
 
-New installations include these public add-ons:
+New installations include these add-ons:
 
 | Add-on | Manifest | Purpose |
 | --- | --- | --- |
 | Cinemeta | `https://v3-cinemeta.strem.io/manifest.json` | Catalogs, search and title details |
-| GDrive | `https://gdrive.billybishop4-workers.xyz/gdrive/manifest.json` | Stream links |
+| Streams | Private — configured by default; endpoint intentionally not documented | Stream links |
 
 Other add-ons can be installed in Settings → On demand → Manage add-ons using an
 HTTP(S) or `stremio://` manifest URL. Configure an add-on on its own page first
