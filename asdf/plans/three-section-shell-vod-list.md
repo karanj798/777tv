@@ -202,4 +202,38 @@ picking a category goes straight to its full list.
 
 ## Outcome
 
-(filled in after merge + APK build)
+Shipped 2026-11-28. Implementation 19e3622 + review fixes 1626e8e on
+feature/three-section-shell-vod-list; merged to main as bd454d9 and
+pushed (main + feature branch).
+
+- Reviews: @security-reviewer PASS (no secrets, permissions, or new
+  network surface; genre fetch deleted). @code-reviewer CHANGES
+  REQUESTED on 19e3622 (3 MEDIUM: Play re-entry during drill pushing
+  duplicate levels; Back ACTION_UP leak after the final pop;
+  popLevel missing focus fallback + detail-row focus tags missing
+  seriesNumber) — all fixed in 1626e8e; re-review APPROVE.
+- Deviation from §4, recorded per the re-review: Back interception
+  sits on the VodScreen ROOT view's dispatchKeyEvent, not only the
+  list's, so Back climbs out of a drill level when focus is on the
+  category pane or the album card/Play button too. Strictly wider
+  coverage, same one-level-at-a-time behavior.
+- Tests: full app compile clean (265 app classes). Pure-JVM:
+  StalkerVodTest 22/22, StalkerSessionTest 8/8, StalkerFetchTest 4/4,
+  AudioLanguageTest 3/3 (37/37). MockWebServer suites were run with
+  the local-socket classpath and are included in the 37; no
+  environmental failures gated the merge.
+- APK: ~/workspace/777tv-0.14.1-dev.apk rebuilt via the manual
+  pipeline (kotlinc → d8 → swap classes3.dex → zipalign → apksigner),
+  6,103,088 bytes, SHA-256
+  acad70cc4bf3000daff90dada94d3056adca30cdcff121fd96142fd16cf62359.
+  Verified per the manual-APK skill: signer cert f693872b… (persistent
+  debug keystore, `adb install -r` works); classes.dex, classes2.dex,
+  classes4.dex, AndroidManifest.xml and resources.arsc byte-identical
+  to the previous build; only classes3.dex changed. Defined classes
+  11,900 vs 11,904 — the 14 missing are exactly the deleted genre
+  plumbing (Repository$vodGenres*, the selectCategory genre block),
+  the deleted sectionTab lambda, and renumbered D8 synthetics in the
+  two edited screens; 10 added are the new VodRow/VodListRow/
+  DrillLevel classes. R$ inner classes 109 in both builds;
+  androidx/startup/R$string present.
+- TV check is Karan's (see Tests).
