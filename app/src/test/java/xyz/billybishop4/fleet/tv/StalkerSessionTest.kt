@@ -84,6 +84,20 @@ class StalkerSessionTest {
         assertEquals(1, portal.handshakes)
     }
 
+    @Test fun `vod search stays in its category and does not replace the browse cache`() = runBlocking {
+        val portal = FakePortal()
+        val repository = Repository(emptyList(), portal)
+        val p = provider()
+        val search = "A & B + हिन्दी"
+        repository.vodMovies(p, "3", "*", 1)
+        repository.vodMovies(p, "3", "*", 1, search)
+        repository.vodMovies(p, "3", "*", 1, search)
+        repository.vodMovies(p, "3", "*", 1)
+        val requests = portal.queries.filter { it["action"] == "get_ordered_list" }
+        assertEquals(listOf(null, search), requests.map { it["search"] })
+        assertTrue(requests.all { it["category"] == "3" && it["genre"] == "*" && it["movie_id"] == "0" })
+    }
+
     @Test fun `expired session re-authenticates exactly once and is then reused`() = runBlocking {
         val portal = FakePortal()
         val (client, delays) = client(portal)

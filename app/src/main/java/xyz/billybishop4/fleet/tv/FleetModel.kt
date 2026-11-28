@@ -457,6 +457,13 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         hiddenCategories = hiddenCategories - providerId
         store.hiddenCategories(hiddenCategories)
     }
+    internal fun setVodCategoryGroup(providerId: String, categoryId: String, group: VodCategoryGroup?) {
+        if (providers.none { it.id == providerId }) return
+        val saved = store.vodCategoryGroups()
+        val current = saved[providerId].orEmpty()
+        val groups = if (group == null) current - categoryId else current + (categoryId to group)
+        store.vodCategoryGroups(if (groups.isEmpty()) saved - providerId else saved + (providerId to groups))
+    }
     fun clearHistory() { store.clearHistory(); progress = emptyList() }
     fun resetProviders() {
         try {
@@ -484,6 +491,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
             if (preferences.defaultProfileId == id) updatePreferences(preferences.copy(defaultProfileId = providers.firstOrNull { it.kind == "stalker" }?.id.orEmpty()))
             favorites = favorites.filterNot { it.startsWith("$id/") }.toSet(); store.favorites(favorites)
             hiddenCategories = hiddenCategories - id; store.hiddenCategories(hiddenCategories)
+            store.vodCategoryGroups(store.vodCategoryGroups() - id)
             if(providerDraft?.id==id)providerDraft=null
             if (channelProvider?.id == id) { channelProvider = null; channels = emptyList(); browsingProvider = "" }
             for(i in history.indices) {

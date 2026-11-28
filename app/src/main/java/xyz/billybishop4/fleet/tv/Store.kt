@@ -35,6 +35,12 @@ class Store(context: Context) {
         value.forEach { (id, groups) -> if (groups.isNotEmpty()) data.put(id, JSONArray(groups.sorted())) }
         prefs.edit().putString("hidden-channel-categories", data.toString()).apply()
     }
+    internal fun vodCategoryGroups(): Map<String, Map<String, VodCategoryGroup>> = runCatching {
+        decodeVodCategoryGroups(JSONObject(prefs.getString("vod-category-groups", "{}")!!))
+    }.getOrDefault(emptyMap())
+    internal fun vodCategoryGroups(value: Map<String, Map<String, VodCategoryGroup>>) {
+        prefs.edit().putString("vod-category-groups", encodeVodCategoryGroups(value).toString()).apply()
+    }
     fun clearHistory() { prefs.edit().remove("progress").apply();progressSource=null;progressEntries=emptyList(); readWarning = null }
     fun saved(): List<Title> = Decode.titles(array("saved"))
     fun saveTitles(titles: List<Title>) { prefs.edit().putString("saved", JSONArray(titles.take(500).map { it.json() }).toString()).apply() }
@@ -93,7 +99,7 @@ class Store(context: Context) {
     }
     fun resetProviders() {
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("fleet-tv-providers") }
-        prefs.edit().remove("providers-encrypted").remove("hidden-channel-categories").apply()
+        prefs.edit().remove("providers-encrypted").remove("hidden-channel-categories").remove("vod-category-groups").apply()
         stalkerCatalogCache().clearAll()
     }
     /** Catalog cache rooted in app-private internal storage, never in SharedPreferences. */

@@ -27,6 +27,8 @@ internal class SettingsScreen(private val a: MainActivity) : NativeScreen {
     private var closed = false
     private var licenseDialog: android.app.AlertDialog? = null
     private var licenseJob: Job? = null
+    private var vodCategoryDialog: android.app.AlertDialog? = null
+    private var vodCategoryJob: Job? = null
     init {
         view.heading("Settings")
         val rail = a.column()
@@ -52,6 +54,7 @@ internal class SettingsScreen(private val a: MainActivity) : NativeScreen {
     }
     private fun selectPage(name: String) {
         if (selected == name) return
+        vodCategoryJob?.cancel()
         positions[selected] = scroll.scrollY; selected = name; localStatus = ""
         showPage()
     }
@@ -101,6 +104,12 @@ internal class SettingsScreen(private val a: MainActivity) : NativeScreen {
             "Live TV settings" -> {
                 heading("IPTV")
                 page.add(a.action("Manage IPTV profiles") { m.manageProfiles() }); page.gap(16)
+                heading("Video on demand")
+                choice("VOD layout", listOf(false, true), { m.preferences.simpleVodLayout }, { if (it) "Simple list" else "Posters" }) {
+                    m.updatePreferences(m.preferences.copy(simpleVodLayout = it))
+                }
+                setting("VOD categories", { "Manage" }) { manageVodCategories() }
+                page.gap(12)
                 heading("Channel playback")
                 choice("Live buffering", listOf(3, 6, 10), { m.preferences.liveBufferSeconds }, { "$it seconds" }) { m.updatePreferences(m.preferences.copy(liveBufferSeconds = it)) }
                 choice("Automatic live reconnects", listOf(0, 1, 2, 3), { m.preferences.liveRetries }, { if (it == 0) "Off" else it.toString() }) { m.updatePreferences(m.preferences.copy(liveRetries = it)) }
@@ -143,6 +152,61 @@ internal class SettingsScreen(private val a: MainActivity) : NativeScreen {
         if (group is android.view.ViewGroup) for (i in 0 until group.childCount) firstControl(group.getChildAt(i))?.let { return it }
         return null
     }
+    private fun manageVodCategories() {
+        val profiles = m.providers.filter { it.kind == "stalker" }
+        when (profiles.size) {
+            0 -> { localStatus = "Add an IPTV profile to manage its VOD categories."; update() }
+            1 -> loadVodCategories(profiles.single())
+            else -> {
+                vodCategoryDialog = a.showActions("Choose an IPTV profile", profiles.map { provider ->
+                    provider.name to { loadVodCategories(provider) }
+                })
+            }
+        }
+    }
+
+    private fun loadVodCategories(provider: Provider) {
+        vodCategoryJob?.cancel()
+        localStatus = "Loading VOD categories…"
+        update()
+        vodCategoryJob = a.lifecycleScope.launch {
+            try {
+                val categories = m.repository.vodCategories(provider).sortedBy { it.title.lowercase(java.util.Locale.ROOT) }
+                ensureActive()
+                localStatus = if (categories.isEmpty()) "This profile has no VOD categories." else ""
+                update()
+                if (categories.isNotEmpty()) showVodCategories(provider, categories)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                localStatus = "Couldn't load VOD categories. Try again."
+                update()
+            }
+        }
+    }
+
+    private fun showVodCategories(provider: Provider, categories: List<VodCategory>) {
+        if (closed) return
+        val overrides = m.store.vodCategoryGroups()[provider.id].orEmpty()
+        vodCategoryDialog = a.showActions("VOD categories", categories.map { category ->
+            val group = overrides[category.id] ?: suggestedVodGroup(category)
+            "${category.title} · ${group.label}" to {
+                view.post {
+                    if (!closed) editVodCategory(provider, categories, category, overrides[category.id])
+                }
+                Unit
+            }
+        })
+    }
+
+    private fun editVodCategory(provider: Provider, categories: List<VodCategory>, category: VodCategory, current: VodCategoryGroup?) {
+        val choices = listOf(null, VodCategoryGroup.HIDDEN) + VodCategoryGroup.visible
+        val labels = choices.map { it?.label ?: "Automatic · ${suggestedVodGroup(category).label}" }
+        vodCategoryDialog = a.chooseOption(category.title, labels, choices.indexOf(current)) { index ->
+            m.setVodCategoryGroup(provider.id, category.id, choices[index])
+            view.post { showVodCategories(provider, categories) }
+        }
+    }
     override fun update() {
         bindings.forEach { it() }
         val text = m.error ?: localStatus
@@ -159,7 +223,11 @@ internal class SettingsScreen(private val a: MainActivity) : NativeScreen {
         selected = saved.getString("category")?.takeIf { it in categories } ?: selected
         categories.keys.forEach { positions[it] = saved.getInt("scroll:$it") }; showPage()
     }
-    override fun close() { closed = true; licenseJob?.cancel(); licenseDialog?.dismiss(); licenseDialog = null }
+    override fun close() {
+        closed = true
+        licenseJob?.cancel(); licenseDialog?.dismiss(); licenseDialog = null
+        vodCategoryJob?.cancel(); vodCategoryDialog?.dismiss(); vodCategoryDialog = null
+    }
     private fun licenses() {
         val names = listOf("Overview") + a.assets.list("licenses").orEmpty().sorted()
         licenseDialog = android.app.AlertDialog.Builder(a).setTitle("Open source licenses").setItems(names.toTypedArray()) { _, index ->

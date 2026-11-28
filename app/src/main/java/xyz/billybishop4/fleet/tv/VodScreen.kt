@@ -69,6 +69,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private var restoredPages = 1
     private var restoredMovieId: String? = null
     private var restoredGridState: Parcelable? = null
+    private data class BrowseContext(val categoryId: String, val genreId: String)
 
     private val categoryAdapter = NativeAdapter<VodCategory>({ "cat:${it.id}" }, { _, _ -> navButton(-1) }, { v, item, _ ->
         (v as Button).apply {
@@ -101,7 +102,23 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         label.visibility = if (movie.isSeries) View.VISIBLE else View.INVISIBLE
     }, recycle = { (it as PosterCard).release() })
 
+    private val simpleView = if (m.preferences.simpleVodLayout) {
+        SimpleVodView(a, provider, onBrowseChanged = {
+            playJob?.cancel()
+            pickerDialog?.dismiss()
+            playError.visibility = View.GONE
+        }) { entry -> startPlayback(entry.movie, BrowseContext(entry.categoryId, "*")) }
+    } else null
+
     init {
+        if (simpleView == null) buildPosterView()
+        else {
+            view.addView(simpleView.view, LinearLayout.LayoutParams(-1, 0, 1f))
+            view.add(playError)
+        }
+    }
+
+    private fun buildPosterView() {
         view.add(a.row().apply {
             addView(a.text("${provider.name} · VOD", 22f, bold = true).apply {
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
@@ -380,7 +397,10 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
      * episode list, or walk the drill-down the server returns for the show
      * (seasons when it has them, episodes directly when it does not).
      */
-    private fun startPlayback(movie: VodMovie) {
+    private fun startPlayback(
+        movie: VodMovie,
+        context: BrowseContext? = selectedCategory?.let { BrowseContext(it.id, selectedGenreId) },
+    ) {
         if (playJob?.isActive == true) return
         // A tap to play outranks background page warming.
         prefetchJob?.cancel()
@@ -388,7 +408,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         when (vodRowFlow(movie)) {
             VodRowFlow.PLAY -> playMovie(movie, 0)
             VodRowFlow.EPISODE_PICKER -> pickFlatEpisode(movie)
-            VodRowFlow.DRILL -> drillInto(movie)
+            VodRowFlow.DRILL -> if (context != null) drillInto(movie, context)
         }
     }
     /** Shows one picker dialog and tracks it so close() can dismiss it; its callback fires after the launching job has finished. */
@@ -405,19 +425,18 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         if (episodes.isEmpty()) { playMovie(movie, 0); return }
         showPicker(movie.name, episodes.map { "Episode $it" }) { which -> playMovie(movie, episodes[which]) }
     }
-    private fun drillInto(movie: VodMovie) {
+    private fun drillInto(movie: VodMovie, context: BrowseContext) {
         if (playJob?.isActive == true) return
-        val category = selectedCategory ?: return
         playJob = a.lifecycleScope.launch {
             try {
-                val rows = m.repository.vodSeriesDetail(provider, category.id, selectedGenreId, movie.id)
+                val rows = m.repository.vodSeriesDetail(provider, context.categoryId, context.genreId, movie.id)
                 ensureActive(); if (closed) return@launch
                 val seasons = rows.filter { it.kind == VodDetailKind.SEASON }
                 val episodes = rows.filter { it.kind == VodDetailKind.EPISODE }
                 val files = rows.filter { it.kind == VodDetailKind.FILE }
                 when {
-                    seasons.isNotEmpty() -> pickSeason(movie, seasons)
-                    episodes.isNotEmpty() -> pickEpisode(movie, episodes, seasonId = "0")
+                    seasons.isNotEmpty() -> pickSeason(movie, seasons, context)
+                    episodes.isNotEmpty() -> pickEpisode(movie, episodes, "0", context)
                     files.isNotEmpty() -> pickFileInJob(movie, files, episode = 0)
                     movie.series.isNotEmpty() -> pickFlatEpisode(movie)
                     else -> launchWatch(movie, 0)
@@ -426,20 +445,19 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             catch (e: Exception) { showPlayError(e) }
         }
     }
-    private fun pickSeason(movie: VodMovie, seasons: List<VodDetailRow>) {
-        showPicker(movie.name, seasons.map { it.name }) { which -> loadEpisodes(movie, seasons[which]) }
+    private fun pickSeason(movie: VodMovie, seasons: List<VodDetailRow>, context: BrowseContext) {
+        showPicker(movie.name, seasons.map { it.name }) { which -> loadEpisodes(movie, seasons[which], context) }
     }
-    private fun loadEpisodes(movie: VodMovie, season: VodDetailRow) {
+    private fun loadEpisodes(movie: VodMovie, season: VodDetailRow, context: BrowseContext) {
         if (closed || playJob?.isActive == true) return
-        val category = selectedCategory ?: return
         playJob = a.lifecycleScope.launch {
             try {
-                val rows = m.repository.vodSeriesDetail(provider, category.id, selectedGenreId, movie.id, seasonId = season.id)
+                val rows = m.repository.vodSeriesDetail(provider, context.categoryId, context.genreId, movie.id, seasonId = season.id)
                 ensureActive(); if (closed) return@launch
                 val episodes = rows.filter { it.kind == VodDetailKind.EPISODE }
                 val files = rows.filter { it.kind == VodDetailKind.FILE }
                 when {
-                    episodes.isNotEmpty() -> pickEpisode(movie, episodes, seasonId = season.id)
+                    episodes.isNotEmpty() -> pickEpisode(movie, episodes, season.id, context)
                     files.isNotEmpty() -> pickFileInJob(movie, files, episode = 0)
                     else -> launchWatch(movie, 0)
                 }
@@ -447,15 +465,14 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             catch (e: Exception) { showPlayError(e) }
         }
     }
-    private fun pickEpisode(movie: VodMovie, episodes: List<VodDetailRow>, seasonId: String) {
-        showPicker(movie.name, episodes.map { it.name }) { which -> loadFiles(movie, episodes[which], seasonId) }
+    private fun pickEpisode(movie: VodMovie, episodes: List<VodDetailRow>, seasonId: String, context: BrowseContext) {
+        showPicker(movie.name, episodes.map { it.name }) { which -> loadFiles(movie, episodes[which], seasonId, context) }
     }
-    private fun loadFiles(movie: VodMovie, episode: VodDetailRow, seasonId: String) {
+    private fun loadFiles(movie: VodMovie, episode: VodDetailRow, seasonId: String, context: BrowseContext) {
         if (closed || playJob?.isActive == true) return
-        val category = selectedCategory ?: return
         playJob = a.lifecycleScope.launch {
             try {
-                val rows = m.repository.vodSeriesDetail(provider, category.id, selectedGenreId, movie.id, seasonId = seasonId, episodeId = episode.id)
+                val rows = m.repository.vodSeriesDetail(provider, context.categoryId, context.genreId, movie.id, seasonId = seasonId, episodeId = episode.id)
                 ensureActive(); if (closed) return@launch
                 val files = rows.filter { it.kind == VodDetailKind.FILE }
                 if (files.isNotEmpty()) pickFileInJob(movie, files, episode.seriesNumber)
@@ -516,11 +533,13 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private fun hideEmpty() { empty.visibility = View.GONE; grid.visibility = View.VISIBLE }
     override fun update() {}
     override fun focusTarget(): View? {
+        if (simpleView != null) return simpleView.focusTarget()
         if (categoryAdapter.itemCount > 0) categories.findViewHolderForAdapterPosition(0)?.itemView?.takeIf { it.isShown }?.let { return it }
         if (movieAdapter.itemCount > 0) grid.findViewHolderForAdapterPosition(0)?.itemView?.takeIf { it.isShown }?.let { return it }
         return emptyAction.takeIf { it.isShown }
     }
     override fun restoreFocus(tag: String, parentTag: String?): Boolean {
+        if (simpleView != null) return simpleView.restoreFocus(tag, parentTag)
         val list: RecyclerView
         val position: Int
         when {
@@ -546,7 +565,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         list.viewTreeObserver.addOnPreDrawListener(listener); list.invalidate()
         return true
     }
-    override fun saveState(): Parcelable = Bundle().apply {
+    override fun saveState(): Parcelable = simpleView?.saveState() ?: Bundle().apply {
         putString("category", selectedCategory?.id)
         putString("genre", selectedGenreId)
         putInt("pages", page.coerceAtLeast(1))
@@ -554,6 +573,10 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         putParcelable("grid", grid.layoutManager?.onSaveInstanceState())
     }
     @Suppress("DEPRECATION") override fun restoreState(state: Parcelable?) {
+        if (simpleView != null) {
+            simpleView.restoreState(state)
+            return
+        }
         if (state is Bundle) {
             restoredCategoryId = state.getString("category")
             restoredGenreId = state.getString("genre")
@@ -565,6 +588,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     override fun close() {
         closed = true; generation++; browseJob?.cancel(); playJob?.cancel(); prefetchJob?.cancel()
         pickerDialog?.dismiss(); pickerDialog = null
+        simpleView?.close()
         categories.adapter = null; genres.adapter = null; grid.adapter = null
     }
 

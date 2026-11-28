@@ -17,7 +17,8 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
     private val guideCache = linkedMapOf<String, Pair<Long, List<GuideProgram>>>()
     private val vodCategoryCache = linkedMapOf<String, List<VodCategory>>()
     private val vodGenreCache = linkedMapOf<String, List<VodCategory>>()
-    private val vodPageCache = linkedMapOf<String, VodPage>()
+    private data class VodPageKey(val profileId: String, val profileHash: Int, val category: String, val genre: String, val page: Int, val search: String)
+    private val vodPageCache = linkedMapOf<VodPageKey, VodPage>()
     private val stalker = StalkerClient(http)
 
     fun refresh() {
@@ -113,11 +114,11 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         remember(vodGenreCache, key, result, 32, epoch)
         return result
     }
-    suspend fun vodMovies(p: Provider, categoryId: String, genreId: String, page: Int): VodPage {
-        val key = "${p.hashCode()}/$categoryId/$genreId/$page"
+    suspend fun vodMovies(p: Provider, categoryId: String, genreId: String, page: Int, search: String = ""): VodPage {
+        val key = VodPageKey(p.id, p.hashCode(), categoryId, genreId, page, search)
         val (cached, epoch) = synchronized(cacheLock) { vodPageCache[key] to cacheEpoch }
         if (cached != null) return cached
-        val result = withContext(Dispatchers.Default) { stalker.vodList(p, categoryId, genreId, page) }
+        val result = withContext(Dispatchers.Default) { stalker.vodList(p, categoryId, genreId, page, search) }
         remember(vodPageCache, key, result, 64, epoch)
         return result
     }
