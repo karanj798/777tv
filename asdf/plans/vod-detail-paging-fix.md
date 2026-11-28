@@ -129,4 +129,41 @@ A small internal accumulator used by every drill-level paging path:
 
 ## Outcome
 
-_(filled in after shipping)_
+Shipped 2026-11-28. Plan 39fbc0d; implementation 79de44f + review
+fixes b2cb277, dc66517 on feature/vod-detail-paging-fix; merged to
+main as a21dd00 and pushed (main + feature branch).
+
+- Reviews: @security-reviewer PASS (no secrets, no new endpoints or
+  logging, request volume strictly down). @code-reviewer CHANGES
+  REQUESTED on 79de44f (1 blocking MEDIUM: startPlayback ignored the
+  new detailBusy guard and could strand a drill mid-load; 3 LOW:
+  pump cancelling its own caller job, popLevel not cancelling
+  in-flight work, loadFiles loop treating a fetch failure as "no
+  files") — all fixed in b2cb277 (startPlayback early-returns on
+  detailBusy; appends moved to a dedicated pagerJob; popLevel aborts
+  an in-flight deeper load and stops a popped level's appends;
+  mid-loop failures surface via showPlayError). Re-review APPROVE,
+  plus one cosmetic LOW (stale "Loading…" after a Back-abort at
+  depth ≥ 2) fixed in dc66517.
+- Tests: full app compile clean on the kotlinc cluster. Pure-JVM
+  45/45: StalkerVodTest 27/27 (5 new accumulator tests),
+  StalkerSessionTest 11/11 (3 new: repeated page stops the sweep
+  after exactly 2 list calls, single-page fetch, endless pages stop
+  at the 20-page cap), StalkerFetchTest 4/4, AudioLanguageTest 3/3.
+- APK: ~/workspace/777tv-0.14.1-dev.apk rebuilt via the manual
+  pipeline (kotlinc → d8 → swap classes3.dex → zipalign → apksigner),
+  6,411,944 bytes, SHA-256
+  f48191e78207abcf27a6e825ab114890f89595c9e33f5a33af155da0bbe48521.
+  `verify-apk.sh`: APK GATE: PASS (signer f693872b…, zipalign OK,
+  resources.arsc Stored, manifest xyz.billybishop4.fleet.tv.dev,
+  11,907 defined classes). classes.dex/classes2.dex/classes4.dex,
+  AndroidManifest.xml and resources.arsc byte-identical to the
+  previous build; only classes3.dex changed. App-dex parity 647 →
+  654 defined classes: +12 are VodDetailAccumulator,
+  VodScreen$DetailPager, the vodSeriesDetailPage coroutine classes
+  and the new drill/pump lambdas; −5 are the removed
+  Repository.vodSeriesDetail wrapper, the old sweep's inner lambda,
+  and the renumbered drill lambdas it superseded.
+- TV check is Karan's: open a show → seasons/episodes render from
+  the first page without the long wait; an episode can be selected
+  and plays; Back climbs out one level at a time.
