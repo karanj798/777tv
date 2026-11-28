@@ -167,7 +167,8 @@ cluster where the environment allows).
 ## Outcome
 
 Shipped 2026-11-28. Implementation commit `37c73ba` on
-`feature/query-optimization-bundle`, merged to main.
+`feature/query-optimization-bundle`, merged to main as `9c30845`
+and pushed (main + feature branch).
 
 - **Item 1:** `StalkerClient.watch()` create_links the given channel
   only; `Repository.liveWatch(refresh = true)` resolves through the
@@ -203,5 +204,19 @@ warms the session via the new `probe()` instead of `channels()`
 (a seeded disk cache makes `channels()` issue zero requests and
 create no session); the `[create_link]` assertion is unchanged.
 
-APK: (filled in with the delivered build's size/SHA after the
-verify-apk gate passes.)
+APK: ~/workspace/777tv-0.14.1-dev.apk rebuilt via the manual
+pipeline (kotlinc → d8 → swap classes3.dex → zipalign → apksigner),
+6,416,040 bytes, SHA-256
+dc3c77df54c1e66827256f38b5eb1c519b326561f2201bd374b0fe44f5a64a00.
+`verify-apk.sh`: APK GATE: PASS (signer f693872b…, zipalign OK,
+resources.arsc Stored, manifest xyz.billybishop4.fleet.tv.dev,
+11,910 defined classes). Only classes3.dex changed vs the previous
+build (442 of 446 entries byte-identical). App-dex parity 654 →
+657 defined classes: +4 are the probe() coroutine state machines
+(Repository/StalkerClient) and the cached vodSeriesDetailPage
+wrapper classes; −1 is the old uncached vodSeriesDetailPage state
+machine it replaced; everything else is in-place body changes.
+
+TV check is Karan's: a live retry reconnects without the long
+catalog stall; profile test-connection answers quickly; re-entering
+a season renders instantly; the guide still populates.
