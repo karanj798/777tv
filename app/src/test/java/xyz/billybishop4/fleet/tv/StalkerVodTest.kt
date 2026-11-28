@@ -252,6 +252,53 @@ class StalkerVodTest {
         assertEquals("/media/file_71.mpg", rows[0].command)
     }
 
+    private fun detailPage(total: Int, pageSize: Int, vararg ids: String) =
+        VodDetailPage(ids.map { VodDetailRow(it, "Row $it", VodDetailKind.EPISODE) }, total, pageSize)
+
+    @Test fun detailAccumulatorStopsOnARepeatedPage() {
+        // A portal that ignores the page parameter returns page 1 again:
+        // the sweep must stop there, keeping the first occurrences.
+        val acc = VodDetailAccumulator()
+        assertTrue(acc.add(detailPage(-1, 2, "1", "2")))
+        assertTrue(!acc.add(detailPage(-1, 2, "1", "2")))
+        assertEquals(listOf("1", "2"), acc.rows.map { it.id })
+    }
+
+    @Test fun detailAccumulatorStopsOnShortLastPageWithUnknownTotal() {
+        val acc = VodDetailAccumulator()
+        assertTrue(acc.add(detailPage(-1, 3, "1", "2", "3")))
+        assertTrue(!acc.add(detailPage(-1, 3, "4")))
+        assertEquals(listOf("1", "2", "3", "4"), acc.rows.map { it.id })
+    }
+
+    @Test fun detailAccumulatorAppendsInPortalOrderKeepingFirstOccurrence() {
+        val acc = VodDetailAccumulator()
+        assertTrue(acc.add(detailPage(-1, 2, "1", "2")))
+        // Page 2 overlaps page 1 (id 2 renamed) and adds one new row; the
+        // first occurrence of id 2 wins and paging continues.
+        val overlap = VodDetailPage(
+            listOf(VodDetailRow("2", "Renamed", VodDetailKind.EPISODE), VodDetailRow("3", "Row 3", VodDetailKind.EPISODE)),
+            totalItems = -1, pageSize = 2,
+        )
+        assertTrue(acc.add(overlap))
+        // Page 3 repeats page 2's tail: nothing new, paging stops.
+        assertTrue(!acc.add(detailPage(-1, 2, "3")))
+        assertEquals(listOf("1", "2", "3"), acc.rows.map { it.id })
+        assertEquals("Row 2", acc.rows[1].name)
+    }
+
+    @Test fun detailAccumulatorStopsAtTheReportedTotal() {
+        val acc = VodDetailAccumulator()
+        assertTrue(!acc.add(detailPage(2, 14, "1", "2")))
+        assertEquals(2, acc.rows.size)
+    }
+
+    @Test fun detailAccumulatorStopsOnAnEmptyPage() {
+        val acc = VodDetailAccumulator()
+        assertTrue(!acc.add(detailPage(-1, 0)))
+        assertEquals(0, acc.rows.size)
+    }
+
     @Test fun playableUrlExtractsAbsoluteUrl() {
         assertEquals("http://cdn.example/movie.mpg",
             playableUrl("ffmpeg http://cdn.example/movie.mpg", base, "http://portal.example/"))

@@ -20,7 +20,9 @@ import kotlinx.coroutines.sync.withPermit
  * portal's own list does; selecting a show walks the portal's drill-down
  * (season, then episode, then file — or a flat episode list when the row
  * carries one) in the same list, with Back climbing out one level at a
- * time, before anything plays. There is no genre filter: a category
+ * time, before anything plays. Drill levels render from their first
+ * page as soon as it lands and append their remaining pages in the
+ * background. There is no genre filter: a category
  * opens straight into its full list. The screen loads through the
  * repository itself; paging appends as the list nears its end and known
  * page counts are prefetched ahead in the background. Browse state
@@ -80,7 +82,13 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private var closed = false
     private var browseJob: Job? = null
     private var playJob: Job? = null
+    private var detailJob: Job? = null
+    private var pagerJob: Job? = null
     private var prefetchJob: Job? = null
+    /** True only while a drill level's first page is in flight; row taps are ignored until it lands, then stay live while tail pages append. */
+    private var detailBusy = false
+    /** Sequence for drill loads, so a superseded load's cleanup cannot clear a newer load's [detailBusy]. */
+    private var detailLoadId = 0
     private var generation = 0
     private var selectedCategory: VodCategory? = null
     private var selectedMovie: VodMovie? = null
@@ -113,11 +121,30 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
      * restore it.
      */
     private data class DrillLevel(
-        val rows: List<VodRow>,
+        val rows: MutableList<VodRow>,
         val crumb: String? = null,
         val seasonId: String = "0",
         val episodeNumber: Int = 0,
         var focusTag: String? = null,
+        /** Progressive paging state while this level's portal pages are still arriving; null once complete (or for levels built locally). */
+        var pager: DetailPager? = null,
+    )
+
+    /**
+     * One portal-backed drill level's paging state: the drill query it
+     * came from, the kind of rows the level shows, and the accumulator
+     * that dedupes pages and decides when the level is complete.
+     * [nextPage] is the page to fetch next; paging resumes from it when
+     * the level becomes visible again after a deeper level pops.
+     */
+    private class DetailPager(
+        val movieId: String,
+        val seasonId: String,
+        val episodeId: String,
+        val kind: VodDetailKind,
+        val acc: VodDetailAccumulator,
+        var nextPage: Int,
+        var done: Boolean,
     )
     private val drillStack = mutableListOf<DrillLevel>()
     /** The show being drilled into; its album card stays up at every level. */
@@ -242,7 +269,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         val g = ++generation
         // One fetch per switch: page 1 of the category's full list. The
         // list renders the moment it lands.
-        prefetchJob?.cancel()
+        prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel()
         loadId++; loadingPage = false
         movies.clear(); byKey.clear(); page = 0; total = 0; pageSize = 0; lastPageCount = 0
         rowAdapter.submitList(emptyList())
@@ -416,7 +443,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     /** Shows one drill level's rows and moves focus to its first row. */
     private fun showLevel(level: DrillLevel) {
         hideEmpty()
-        rowAdapter.submitList(level.rows) {
+        rowAdapter.submitList(level.rows.toList()) {
             level.rows.firstOrNull()?.let { focusListTag(rowTag(it)) }
         }
         updateBreadcrumb()
@@ -437,7 +464,15 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     /** Back from a drill level: restore the rows and focus of the level below (or the top-level list). */
     private fun popLevel() {
         if (drillStack.isEmpty()) return
-        drillStack.removeAt(drillStack.lastIndex)
+        // Back also aborts a deeper level's first-page load still in
+        // flight, so it cannot land afterwards and undo the pop; the
+        // load id guard keeps the cancelled load's cleanup from
+        // clearing a newer load's busy flag.
+        if (detailBusy) { detailJob?.cancel(); detailBusy = false }
+        val popped = drillStack.removeAt(drillStack.lastIndex)
+        // Stop the popped level's background appends; the level below
+        // restarts its own pump below if it still has pages coming.
+        if (popped.pager?.done == false) pagerJob?.cancel()
         playError.visibility = View.GONE
         play.isEnabled = drillStack.isEmpty()
         if (drillStack.isEmpty()) {
@@ -448,7 +483,12 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             if (movies.isEmpty()) showEmpty("No movies here", "This category has no movies to show.") else hideEmpty()
         } else {
             val level = drillStack.last()
-            rowAdapter.submitList(level.rows) { restoreLevelFocus(level.focusTag, level.rows) }
+            // An aborted load (above) never runs its status cleanup.
+            status.text = ""
+            rowAdapter.submitList(level.rows.toList()) { restoreLevelFocus(level.focusTag, level.rows) }
+            // A level whose paging was interrupted by drilling deeper
+            // picks up where it left off now that it is visible again.
+            level.pager?.takeIf { !it.done }?.let { pumpPager(level) }
         }
         updateBreadcrumb()
     }
@@ -503,107 +543,225 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
      */
     private fun startPlayback(movie: VodMovie) {
         if (playJob?.isActive == true) return
+        // A drill level's first page is in flight: ignore the tap and let
+        // the load land, exactly as the play-job guard did before
+        // progressive paging. (Cancelling here would strand the drill:
+        // the re-dispatched drillInto refuses on detailBusy, whose
+        // clearing finally cannot run until this handler returns.)
+        if (detailBusy) return
         // Defense in depth for the Play button: while a drill level is
         // open, starting over would push a duplicate level. Title rows
         // (the other caller) are not in the list while drilling.
         if (drillStack.isNotEmpty()) return
-        // A tap to play outranks background page warming.
-        prefetchJob?.cancel()
+        // A tap to play outranks background page warming and drill paging.
+        prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel()
         playError.visibility = View.GONE
         when (vodRowFlow(movie)) {
             VodRowFlow.PLAY -> playMovie(movie, 0)
             VodRowFlow.EPISODE_PICKER -> {
                 drillMovie = movie
-                pushLevel(DrillLevel(movie.series.map { VodRow.FlatEpisodeRow(movie, it) }))
+                pushLevel(DrillLevel(movie.series.map { VodRow.FlatEpisodeRow(movie, it) }.toMutableList()))
             }
             VodRowFlow.DRILL -> drillInto(movie)
         }
     }
-    private fun drillInto(movie: VodMovie) {
-        if (playJob?.isActive == true) return
+    /**
+     * Loads page 1 of one drill level and hands it to [onFirst] as soon
+     * as it lands, so the level renders without waiting for its
+     * remaining pages. [onFirst] receives the level's accumulator (page
+     * 1 already added) and whether more pages may follow; it is a
+     * suspend block inside the load job, so a step that must see further
+     * pages before it can decide (an episode whose files have not
+     * appeared yet) can keep paging there through the same accumulator.
+     * Taps stay ignored ([detailBusy]) only until [onFirst] returns.
+     * A page-1 failure goes to [onError]; nothing has rendered yet.
+     */
+    private fun startDetailLoad(
+        movie: VodMovie,
+        seasonId: String = "0",
+        episodeId: String = "0",
+        onError: (Exception) -> Unit,
+        onFirst: suspend (VodDetailAccumulator, Boolean) -> Unit,
+    ) {
         val category = selectedCategory ?: return
-        drillMovie = movie
+        detailJob?.cancel(); pagerJob?.cancel()
+        val id = ++detailLoadId
+        detailBusy = true
         val g = generation
-        status.text = "Loading…"
-        playJob = a.lifecycleScope.launch {
+        val acc = VodDetailAccumulator()
+        detailJob = a.lifecycleScope.launch {
             try {
-                val rows = m.repository.vodSeriesDetail(provider, category.id, "*", movie.id)
-                ensureActive(); if (closed || g != generation || drillMovie?.id != movie.id) return@launch
-                updateCountStatusIfTop()
-                val seasons = rows.filter { it.kind == VodDetailKind.SEASON }
-                val episodes = rows.filter { it.kind == VodDetailKind.EPISODE }
-                val files = rows.filter { it.kind == VodDetailKind.FILE }
-                when {
-                    seasons.isNotEmpty() -> pushLevel(DrillLevel(seasons.map { VodRow.DetailRow(it) }))
-                    episodes.isNotEmpty() -> pushLevel(DrillLevel(episodes.map { VodRow.DetailRow(it) }))
-                    files.isNotEmpty() -> pushFilesOrPlay(movie, files, crumb = null, episode = 0)
-                    movie.series.isNotEmpty() -> pushLevel(DrillLevel(movie.series.map { VodRow.FlatEpisodeRow(movie, it) }))
-                    else -> launchWatch(movie, 0)
+                val first = try {
+                    m.repository.vodSeriesDetailPage(provider, category.id, "*", movie.id, seasonId, episodeId, 1)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (!closed && g == generation && drillMovie?.id == movie.id) onError(e)
+                    return@launch
                 }
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { status.text = ""; updateCountStatusIfTop(); showPlayError(e) }
+                ensureActive()
+                if (closed || g != generation || drillMovie?.id != movie.id) return@launch
+                val hasMore = acc.add(first) && StalkerClient.MAX_DETAIL_PAGES > 1
+                onFirst(acc, hasMore)
+            } finally {
+                if (id == detailLoadId) detailBusy = false
+            }
         }
     }
-    private fun loadEpisodes(movie: VodMovie, season: VodDetailRow) {
-        if (closed || playJob?.isActive == true) return
-        val category = selectedCategory ?: return
-        val g = generation
-        status.text = "Loading…"
-        playJob = a.lifecycleScope.launch {
-            try {
-                val rows = m.repository.vodSeriesDetail(provider, category.id, "*", movie.id, seasonId = season.id)
-                ensureActive(); if (closed || g != generation || drillMovie?.id != movie.id) return@launch
-                status.text = ""
-                val episodes = rows.filter { it.kind == VodDetailKind.EPISODE }
-                val files = rows.filter { it.kind == VodDetailKind.FILE }
-                when {
-                    episodes.isNotEmpty() -> pushLevel(DrillLevel(episodes.map { VodRow.DetailRow(it) }, crumb = season.name, seasonId = season.id))
-                    files.isNotEmpty() -> pushFilesOrPlay(movie, files, crumb = season.name, episode = 0)
-                    else -> launchWatch(movie, 0)
-                }
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { status.text = ""; showPlayError(e) }
-        }
+    /** Builds the pager for a level whose first page is already in [acc], or null when the level is complete. */
+    private fun pagerFor(movie: VodMovie, seasonId: String, episodeId: String, kind: VodDetailKind, acc: VodDetailAccumulator, hasMore: Boolean, nextPage: Int = 2): DetailPager? =
+        if (hasMore) DetailPager(movie.id, seasonId, episodeId, kind, acc, nextPage = nextPage, done = false) else null
+    /** Pushes a portal-backed drill level built from its first page and starts appending its remaining pages. */
+    private fun pushDetailLevel(rows: List<VodRow>, crumb: String?, seasonId: String, episodeNumber: Int, pager: DetailPager?) {
+        val level = DrillLevel(rows.toMutableList(), crumb = crumb, seasonId = seasonId, episodeNumber = episodeNumber, pager = pager)
+        pushLevel(level)
+        pager?.let { pumpPager(level) }
     }
-    private fun loadFiles(movie: VodMovie, episode: VodDetailRow, seasonId: String) {
-        if (closed || playJob?.isActive == true) return
+    /**
+     * Fetches a pushed level's remaining pages one at a time, appending
+     * rows of the level's kind as they land; only the visible (top)
+     * level's appends reach the adapter. A failed page ends the level's
+     * paging quietly — the rows already shown stay usable, the same
+     * contract as movie-list prefetch.
+     */
+    private fun pumpPager(level: DrillLevel) {
+        val pager = level.pager ?: return
+        if (pager.done || closed) return
         val category = selectedCategory ?: return
+        // The pump runs in its own job: pushDetailLevel calls this from
+        // inside the first-page load job, and cancelling that job from
+        // here would silently kill any step the load takes after the push.
+        pagerJob?.cancel()
         val g = generation
-        status.text = "Loading…"
-        playJob = a.lifecycleScope.launch {
-            try {
-                val rows = m.repository.vodSeriesDetail(provider, category.id, "*", movie.id, seasonId = seasonId, episodeId = episode.id)
-                ensureActive(); if (closed || g != generation || drillMovie?.id != movie.id) return@launch
-                status.text = ""
-                val files = rows.filter { it.kind == VodDetailKind.FILE }
-                if (files.isNotEmpty()) pushFilesOrPlay(movie, files, crumb = episode.name, episode = episode.seriesNumber)
-                else launchWatch(movie, episode.seriesNumber)
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { status.text = ""; showPlayError(e) }
+        pagerJob = a.lifecycleScope.launch {
+            while (!pager.done) {
+                if (closed || g != generation || drillMovie?.id != pager.movieId || drillStack.none { it === level }) break
+                val result = try {
+                    m.repository.vodSeriesDetailPage(provider, category.id, "*", pager.movieId, pager.seasonId, pager.episodeId, pager.nextPage)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { pager.done = true; break }
+                val before = pager.acc.rows.size
+                val hasMore = pager.acc.add(result)
+                pager.nextPage++
+                if (!hasMore || pager.nextPage > StalkerClient.MAX_DETAIL_PAGES) pager.done = true
+                val fresh = pager.acc.rows.drop(before).filter { it.kind == pager.kind }
+                if (fresh.isNotEmpty()) {
+                    level.rows += fresh.map { VodRow.DetailRow(it) }
+                    if (drillStack.lastOrNull() === level) rowAdapter.submitList(level.rows.toList())
+                }
+            }
+            if (pager.done) level.pager = null
         }
     }
     /**
-     * File step reached from inside a play job: a single file plays at
-     * once (the portal client does the same) through [launchWatch]
-     * directly — re-entering the guarded [playMovie] from inside its own
-     * job would silently do nothing. Several files become a drill level
-     * whose rows play through the guarded entry. The file's own command
-     * is what plays, with the episode number passed along for portals
-     * that remap it.
+     * File step of a drill: when the level is complete and holds exactly
+     * one file, the file plays at once (the portal client does the same)
+     * through [launchWatch] directly — this runs inside a load job, so
+     * re-entering the guarded [playMovie] would silently do nothing.
+     * Otherwise the files become a drill level whose rows play through
+     * the guarded entry, and any remaining pages append to it. The
+     * file's own command is what plays, with the episode number passed
+     * along for portals that remap it.
      */
-    private suspend fun pushFilesOrPlay(movie: VodMovie, files: List<VodDetailRow>, crumb: String?, episode: Int) {
-        if (files.size == 1) {
+    private suspend fun openFiles(movie: VodMovie, files: List<VodDetailRow>, acc: VodDetailAccumulator, hasMore: Boolean, crumb: String?, episode: Int, seasonId: String, episodeId: String, nextPage: Int = 2) {
+        if (!hasMore && files.size == 1) {
             val file = files.single()
             launchWatch(movie.copy(id = file.id, command = file.command), episode)
             return
         }
-        pushLevel(DrillLevel(files.map { VodRow.DetailRow(it) }, crumb = crumb, episodeNumber = episode))
+        pushDetailLevel(
+            files.map { VodRow.DetailRow(it) },
+            crumb = crumb,
+            seasonId = seasonId,
+            episodeNumber = episode,
+            pager = pagerFor(movie, seasonId, episodeId, VodDetailKind.FILE, acc, hasMore, nextPage),
+        )
+    }
+    private fun drillInto(movie: VodMovie) {
+        if (playJob?.isActive == true || detailBusy) return
+        selectedCategory ?: return
+        drillMovie = movie
+        status.text = "Loading…"
+        startDetailLoad(movie, onError = { e ->
+            status.text = ""; updateCountStatusIfTop(); showPlayError(e)
+        }) { acc, hasMore ->
+            updateCountStatusIfTop()
+            val rows = acc.rows
+            val seasons = rows.filter { it.kind == VodDetailKind.SEASON }
+            val episodes = rows.filter { it.kind == VodDetailKind.EPISODE }
+            val files = rows.filter { it.kind == VodDetailKind.FILE }
+            when {
+                seasons.isNotEmpty() -> pushDetailLevel(
+                    seasons.map { VodRow.DetailRow(it) }, crumb = null, seasonId = "0", episodeNumber = 0,
+                    pager = pagerFor(movie, "0", "0", VodDetailKind.SEASON, acc, hasMore))
+                episodes.isNotEmpty() -> pushDetailLevel(
+                    episodes.map { VodRow.DetailRow(it) }, crumb = null, seasonId = "0", episodeNumber = 0,
+                    pager = pagerFor(movie, "0", "0", VodDetailKind.EPISODE, acc, hasMore))
+                files.isNotEmpty() -> openFiles(movie, files, acc, hasMore, crumb = null, episode = 0, seasonId = "0", episodeId = "0")
+                movie.series.isNotEmpty() -> pushLevel(DrillLevel(movie.series.map { VodRow.FlatEpisodeRow(movie, it) }.toMutableList()))
+                else -> launchWatch(movie, 0)
+            }
+        }
+    }
+    private fun loadEpisodes(movie: VodMovie, season: VodDetailRow) {
+        if (closed || playJob?.isActive == true || detailBusy) return
+        selectedCategory ?: return
+        status.text = "Loading…"
+        startDetailLoad(movie, seasonId = season.id, onError = { e ->
+            status.text = ""; showPlayError(e)
+        }) { acc, hasMore ->
+            status.text = ""
+            val rows = acc.rows
+            val episodes = rows.filter { it.kind == VodDetailKind.EPISODE }
+            val files = rows.filter { it.kind == VodDetailKind.FILE }
+            when {
+                episodes.isNotEmpty() -> pushDetailLevel(
+                    episodes.map { VodRow.DetailRow(it) }, crumb = season.name, seasonId = season.id, episodeNumber = 0,
+                    pager = pagerFor(movie, season.id, "0", VodDetailKind.EPISODE, acc, hasMore))
+                files.isNotEmpty() -> openFiles(movie, files, acc, hasMore, crumb = season.name, episode = 0, seasonId = season.id, episodeId = "0")
+                else -> launchWatch(movie, 0)
+            }
+        }
+    }
+    private fun loadFiles(movie: VodMovie, episode: VodDetailRow, seasonId: String) {
+        if (closed || playJob?.isActive == true || detailBusy) return
+        val category = selectedCategory ?: return
+        val g = generation
+        status.text = "Loading…"
+        startDetailLoad(movie, seasonId = seasonId, episodeId = episode.id, onError = { e ->
+            status.text = ""; showPlayError(e)
+        }) { acc, hasMore ->
+            status.text = ""
+            var files = acc.rows.filter { it.kind == VodDetailKind.FILE }
+            var more = hasMore
+            var page = 2
+            var failure: Exception? = null
+            // The episode's files may sit past page 1 on a portal whose
+            // early pages parse to no file rows; keep paging — bounded
+            // by the accumulator's stops, so a portal repeating pages
+            // resolves in a couple of fetches — until a file appears or
+            // the level ends, then decide exactly as a complete load did.
+            while (files.isEmpty() && more) {
+                val result = try {
+                    m.repository.vodSeriesDetailPage(provider, category.id, "*", movie.id, seasonId, episode.id, page)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { failure = e; break }
+                if (closed || g != generation || drillMovie?.id != movie.id) return@startDetailLoad
+                more = acc.add(result) && page < StalkerClient.MAX_DETAIL_PAGES
+                page++
+                files = acc.rows.filter { it.kind == VodDetailKind.FILE }
+            }
+            // Direct play is only for a level that truly has no files; a
+            // fetch failure mid-loop surfaces like a page-1 failure does.
+            if (files.isNotEmpty()) openFiles(movie, files, acc, more, crumb = episode.name, episode = episode.seriesNumber, seasonId = seasonId, episodeId = episode.id, nextPage = page)
+            else if (failure != null) { status.text = ""; showPlayError(failure) }
+            else launchWatch(movie, episode.seriesNumber)
+        }
     }
     private fun updateCountStatusIfTop() { if (drillStack.isEmpty()) updateCountStatus() }
     /** Guarded entry for plays started outside a play job (Play button, row clicks). Steps already inside a job call [launchWatch] instead. */
     private fun playMovie(movie: VodMovie, episode: Int) {
         if (closed || playJob?.isActive == true) return
-        prefetchJob?.cancel()
+        prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel()
         playError.visibility = View.GONE
         playJob = a.lifecycleScope.launch { launchWatch(movie, episode) }
     }
@@ -677,7 +835,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         }
     }
     override fun close() {
-        closed = true; generation++; browseJob?.cancel(); playJob?.cancel(); prefetchJob?.cancel()
+        closed = true; generation++; browseJob?.cancel(); playJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel(); prefetchJob?.cancel()
         categories.adapter = null; list.adapter = null
     }
 
