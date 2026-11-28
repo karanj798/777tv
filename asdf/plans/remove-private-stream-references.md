@@ -89,9 +89,17 @@ endpoint, its host, or the add-on's former name or id.)
 - Grep gate: zero matches for the former name (any case), the worker
   host, or the former id across the repo, excluding .git, build
   outputs, and the gitignored local .tools directory.
-- Reviews: @code-reviewer approve (no required fixes) and
-  @security-reviewer pass; both independently confirmed the assembled
-  address is byte-identical to the previous literal.
+- Reviews: @code-reviewer approve (no required fixes);
+  @security-reviewer passed all content checks (grep gates, fragment
+  analysis, no new attack surface) and independently confirmed the
+  assembled address is byte-identical — but returned a blocking
+  metadata finding: this plan file's original filename and the
+  feature branch's name both embedded the former name, which GitHub
+  indexes. Remediation applied: this file was renamed to a neutral
+  slug and the merged feature branch was deleted from the remote.
+  (The merge commit message in history still mentions the old branch
+  name; removing that would require the history rewrite that is out
+  of scope below.)
 - Compile clean (all app sources, 0 errors); unit tests at baseline:
   the defaults test (digest pin) passes, AudioLanguageTest 3/3,
   GuideTest 3/3, ProtocolTest 6/6, VideoPictureTest 5/5,
