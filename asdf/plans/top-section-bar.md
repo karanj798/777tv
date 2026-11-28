@@ -1,7 +1,8 @@
 # Plan: top section bar for Live TV / VOD switching
 
 Status: approved by Karan 2026-11-28 ("Yea add one for VOD in the top",
-approving the section-bar proposal; then "add one for VOD in the top")
+approving the section-bar proposal; then "add one for VOD in the top");
+implemented and merged (see Outcome)
 Requested by: Karan — "Current problem, navigating between Live TV and
 VOD is so hard."
 
@@ -72,6 +73,37 @@ VOD is so hard."
   Up to the top → Live TV tab → Live returns with category/channel place
   kept; VOD browse place is likewise kept on return.
 
-## Outcome
+## Outcome (2026-11-28)
 
-(pending)
+Implemented on `feature/top-section-bar` exactly as planned, merged to
+main @4cedb40 and pushed:
+
+- `NativeUi.kt`: `Context.sectionTab(label, selected, click)` — an
+  `action()` button restyled to the chrome-tab StateListDrawable
+  (focused = raised + white stroke, selected = raised, else
+  transparent), tagged `button:Section <label>` for focus restore.
+- `LiveScreen.kt`: the standalone "VOD" button is gone; the header row
+  now carries "Live TV" (selected; OK → `focusTarget()`) and "VOD"
+  (→ `Route.Vod(provider)`, the old button's exact call). Provider
+  title and Options untouched.
+- `VodScreen.kt`: header gains "Live TV" (→ `Route.Channels(provider)`)
+  and "VOD" (selected; OK → `focusTarget()`). Title/status untouched.
+- Reviews: @code-reviewer APPROVE (4 minor non-blocking notes: tab
+  height/typeface matches chrome tabs by design; long provider names
+  ellipsize earlier; selected-tab OK uses each screen's pre-existing
+  focusTarget() semantics), @security-reviewer PASS.
+- Tests: full app compile clean (25 sources, kotlinc cluster);
+  StalkerVodTest 22/22, StalkerSessionTest 8/8, StalkerFetchTest 4/4,
+  AudioLanguageTest 3/3 — all at baseline.
+- APK: `~/workspace/777tv-0.14.1-dev.apk` rebuilt on the manual
+  pipeline — only classes3.dex (the app dex) changed; manifest,
+  resources and the other three dexes are byte-identical to the
+  previous build. Defined-class parity: 11,904 vs 11,900, 0 missing,
+  +4 D8 synthetics for the new tab lambdas; 106 R$ inner classes in
+  both, `androidx/startup/R$string` present. Signed with the
+  persistent keystore (cert f693872b…), so `adb install -r` works over
+  the installed .dev build. 6,403,752 bytes, SHA-256
+  469f3a944c3554f8b64419e589feaff78cee17ff64304aa37f000b4629537175.
+- Still open: Karan's TV check (Up to the bar both ways; place kept
+  after a season/episode picker round-trip; glance at tab vs Options
+  button sizing).
