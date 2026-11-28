@@ -166,4 +166,42 @@ cluster where the environment allows).
 
 ## Outcome
 
-(Filled in after merge.)
+Shipped 2026-11-28. Implementation commit `37c73ba` on
+`feature/query-optimization-bundle`, merged to main.
+
+- **Item 1:** `StalkerClient.watch()` create_links the given channel
+  only; `Repository.liveWatch(refresh = true)` resolves through the
+  disk catalog cache with exactly one forced-refresh fallback.
+  Proven by request counting: a refresh with a warm cache issues
+  exactly `[create_link]`; channel absent → exactly one
+  `get_all_channels`, then the create_link.
+- **Item 2:** `PREFETCH_AHEAD_PAGES` 8 → 2 (highest loaded + 2 warmed
+  = a 3-page window); concurrency unchanged at 2.
+- **Item 3:** `StalkerClient.probe()` / `Repository.probe()` added;
+  `testProvider` is auth-only (`[handshake, get_profile]` exactly,
+  second probe adds none). Success string is now "Connected" (the
+  flagged count removal).
+- **Item 4:** guide poll 60 s → 300 s; the `get_epg_info` fallback
+  response is cached per provider for 300 s in `StalkerClient` — two
+  channels' guides cost one period-wide fetch. No `ch_id` shipped,
+  per the ground-truth decision above.
+- **Item 5:** `Repository.vodDrillPageCache` (session-only, cap 64,
+  cleared in `refresh()`); identical drill-page calls now fetch once.
+
+Reviews: @code-reviewer APPROVE (no blocking findings; two info
+notes — the slash-joined drill key follows the existing vodPageCache
+convention, and `epgInfoCache` self-expires on read with no explicit
+clear, same note as @security-reviewer). @security-reviewer PASS
+(fixtures synthetic only; caches memory-only; no new network surface;
+user data untouched).
+
+Tests: 54/54 pure-JVM — StalkerVodTest 27/27, StalkerSessionTest
+11/11, StalkerFetchTest 4/4, AudioLanguageTest 3/3, GuideTest 3/3,
+new QueryOptimizationTest 6/6 (request-count assertions for items 1,
+3, 4b, 5). Full app compiles clean. One deviation: the item-1 test
+warms the session via the new `probe()` instead of `channels()`
+(a seeded disk cache makes `channels()` issue zero requests and
+create no session); the `[create_link]` assertion is unchanged.
+
+APK: (filled in with the delivered build's size/SHA after the
+verify-apk gate passes.)
