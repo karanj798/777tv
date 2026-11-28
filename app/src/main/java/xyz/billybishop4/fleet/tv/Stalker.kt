@@ -97,8 +97,15 @@ class StalkerClient(
         const val MIN_HANDSHAKE_INTERVAL_MS: Long = 2000
         /** How many providers keep a reusable session; beyond this the least recently used session is forgotten. */
         const val SESSION_CACHE_SIZE: Int = 4
-        /** Upper bound on pages fetched for one series drill-down level. */
-        const val MAX_DETAIL_PAGES: Int = 50
+        /**
+         * Backstop bound on pages fetched for one series drill-down
+         * level. Termination is data-driven (see VodDetailAccumulator);
+         * this only guards against a portal fabricating endless distinct
+         * pages. Portal page sizes are at least 14 in practice, so 20
+         * pages still cover 280+ rows — far beyond one season's episodes
+         * or one episode's files.
+         */
+        const val MAX_DETAIL_PAGES: Int = 20
     }
     private val operations = Mutex()
     // Only touched while holding the operations mutex, which every session does.
@@ -155,22 +162,23 @@ class StalkerClient(
     suspend fun vodList(provider: Provider, categoryId: String, genreId: String, page: Int): VodPage = session(provider) {
         vodListPage(categoryId, genreId, page)
     }
+    /** One page of one series drill-down level (seasons, episodes or files), through one session operation. */
+    suspend fun vodSeriesDetailPage(provider: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0", page: Int): VodDetailPage =
+        session(provider) { vodDetailPage(categoryId, genreId, movieId, seasonId, episodeId, page) }
     /**
      * Every row of one series drill-down level (seasons, episodes or
-     * files), following the level's paging to its end. Each page is its own
+     * files), following the level's paging to its end through a
+     * [VodDetailAccumulator], so a portal that repeats pages or never
+     * reports a total cannot keep the sweep going. Each page is its own
      * session operation, so the operations mutex is released between pages
      * and other portal work is never stuck behind a long level.
      */
     suspend fun vodSeriesDetail(provider: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0"): List<VodDetailRow> {
-        val rows = mutableListOf<VodDetailRow>()
+        val acc = VodDetailAccumulator()
         for (page in 1..MAX_DETAIL_PAGES) {
-            val result = session(provider) { vodDetailPage(categoryId, genreId, movieId, seasonId, episodeId, page) }
-            rows += result.rows
-            if (result.rows.isEmpty()) break
-            if (result.totalItems >= 0 && rows.size >= result.totalItems) break
-            if (result.pageSize > 0 && result.rows.size < result.pageSize) break
+            if (!acc.add(vodSeriesDetailPage(provider, categoryId, genreId, movieId, seasonId, episodeId, page))) break
         }
-        return rows
+        return acc.rows
     }
     suspend fun vodWatch(provider: Provider, movie: VodMovie, episode: Int = 0): Watch = session(provider) {
         val response = call("vod", "create_link", mapOf("cmd" to movie.command, "series" to episode.toString(), "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0") +
@@ -524,4 +532,34 @@ internal fun parseVodDetail(value: Any): VodDetailPage {
     val reported = if (envelope?.has("total_items") == true) envelope.optInt("total_items") else -1
     val total = if (reported <= 0 && rows.isNotEmpty()) -1 else reported.coerceAtLeast(0)
     return VodDetailPage(rows, total, envelope?.optInt("max_page_items", 0) ?: 0)
+}
+
+/**
+ * Accumulates one drill-down level's pages in portal order, dropping
+ * rows a portal repeats, and decides when the level is complete.
+ *
+ * Rows are deduped by id with the first occurrence kept: some portals
+ * effectively ignore the page parameter on drill-down calls and return
+ * the same page again, which must neither duplicate rows nor keep the
+ * sweep alive. [add] returns whether another page may exist; paging
+ * stops on an empty page, on a page that adds no new row ids (the
+ * repeated-page case), on the reported total being reached, or on a
+ * short page when the portal reports a page size. A portal that
+ * reports no total (`totalItems` -1) and no page size therefore still
+ * terminates as soon as it repeats or empties a page.
+ */
+internal class VodDetailAccumulator {
+    private val seen = HashSet<String>()
+    val rows = mutableListOf<VodDetailRow>()
+
+    /** Adds [page]'s new rows; returns true when another page may exist. */
+    fun add(page: VodDetailPage): Boolean {
+        if (page.rows.isEmpty()) return false
+        val fresh = page.rows.filter { seen.add(it.id) }
+        if (fresh.isEmpty()) return false
+        rows += fresh
+        if (page.totalItems >= 0 && rows.size >= page.totalItems) return false
+        if (page.pageSize > 0 && page.rows.size < page.pageSize) return false
+        return true
+    }
 }

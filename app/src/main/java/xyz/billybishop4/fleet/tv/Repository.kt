@@ -112,9 +112,9 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         remember(vodPageCache, key, result, 64, epoch)
         return result
     }
-    /** One series drill-down level, uncached: it is a short, one-off walk, and the portal session underneath is already reused. */
-    suspend fun vodSeriesDetail(p: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0"): List<VodDetailRow> =
-        withContext(Dispatchers.Default) { stalker.vodSeriesDetail(p, categoryId, genreId, movieId, seasonId, episodeId) }
+    /** One page of one series drill-down level, uncached: drill loads are short, one-off walks, and the portal session underneath is already reused. */
+    suspend fun vodSeriesDetailPage(p: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0", page: Int): VodDetailPage =
+        withContext(Dispatchers.Default) { stalker.vodSeriesDetailPage(p, categoryId, genreId, movieId, seasonId, episodeId, page) }
     suspend fun vodWatch(p: Provider, movie: VodMovie, episode: Int = 0): Watch = withContext(Dispatchers.Default) { stalker.vodWatch(p, movie, episode) }
     suspend fun guide(p: Provider, c: Channel): List<GuideProgram> {
         val key = "${p.hashCode()}/${c.id}"
