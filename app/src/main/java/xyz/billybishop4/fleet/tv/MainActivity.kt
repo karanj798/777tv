@@ -156,6 +156,7 @@ class MainActivity : ComponentActivity() {
     private fun key(route: Route): String = when (route) {
         is Route.Browse -> "browse:${route.section}:${model.preferences.largePosters}"
         is Route.Channels -> "channels:${route.provider.id}"
+        is Route.Vod -> "vod:${route.provider.id}"
         is Route.Detail -> "detail:${route.title.key}"
         is Route.Sources -> "sources:${route.title.key}/${route.episode?.id}"
         is Route.EditProvider -> "profile:${route.provider.id}"
@@ -298,7 +299,7 @@ class MainActivity : ComponentActivity() {
         chrome.visibility = if(inlineFullscreen)View.GONE else View.VISIBLE
         live.isSelected = model.section == Section.LIVE; search.isSelected = model.section == Section.SEARCH
         settings.visibility = if (route == Route.Settings) View.INVISIBLE else View.VISIBLE
-        val localFeedback=route is Route.Channels || route==Route.Settings || route==Route.Addons || route==Route.AddProvider || route is Route.EditProvider
+        val localFeedback=route is Route.Channels || route is Route.Vod || route==Route.Settings || route==Route.Addons || route==Route.AddProvider || route is Route.EditProvider
         error.text = model.error.orEmpty();errorRow.visibility=if(!localFeedback && model.error!=null)View.VISIBLE else View.GONE
         loading.visibility = if (model.busy && !localFeedback) View.VISIBLE else View.GONE
         if (changed || screen == null) {
@@ -306,6 +307,7 @@ class MainActivity : ComponentActivity() {
             screen = when (route) {
                 is Route.Browse -> if (route.section == Section.SEARCH) SearchScreen(this) else ProfilesScreen(this)
                 is Route.Channels -> ChannelsScreen(this, route.provider)
+                is Route.Vod -> VodScreen(this, route.provider)
                 is Route.Detail -> DetailScreen(this, route.title)
                 is Route.Sources -> SourcesScreen(this, route)
                 Route.AddProvider, is Route.EditProvider -> ProviderForm(this)

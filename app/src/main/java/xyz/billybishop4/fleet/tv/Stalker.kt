@@ -125,12 +125,29 @@ class StalkerClient(
         val response = call("itv", "create_link", mapOf("cmd" to current.command, "series" to "0", "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0") +
             provider.pin.takeIf { it.isNotBlank() }?.let { mapOf("pin" to it) }.orEmpty())
         val command = (response as? JSONObject)?.optString("cmd").orEmpty()
-        val media = Regex("https?://[^\\s\"']+", RegexOption.IGNORE_CASE).find(command)?.value
-            ?: command.trim().takeIf { it.startsWith('/') }?.let { URI(address.base).resolve(it).toString() }
-        if (media == null || !isHttp(media) || (URI(media).host.lowercase(Locale.ROOT) in setOf("localhost", "127.0.0.1", "::1", "[::1]") && !sameOrigin(media, provider.url)))
-            throw UserMessage("The portal did not return a playable HTTP channel link.")
+        val media = playableUrl(command) ?: throw UserMessage("The portal did not return a playable HTTP channel link.")
         Watch(Title(current.id, current.name, "channel"), Stream(current.name, media),
             headers = mapOf("User-Agent" to agent, "Referer" to address.referer), live = true, provider = provider, channel = current)
+    }
+    suspend fun vodCategories(provider: Provider): List<VodCategory> = session(provider) {
+        parseVodCategories(call("vod", "get_categories"))
+    }
+    suspend fun vodGenres(provider: Provider, categoryId: String): List<VodCategory> = session(provider) {
+        parseVodCategories(call("vod", "get_genres_by_category", mapOf("cat_id" to categoryId)))
+    }
+    suspend fun vodList(provider: Provider, categoryId: String, genreId: String, page: Int): VodPage = session(provider) {
+        parseVodPage(call("vod", "get_ordered_list", mapOf("category" to categoryId, "genre" to genreId, "sortby" to "name", "p" to page.toString())), address.base)
+    }
+    suspend fun vodWatch(provider: Provider, movie: VodMovie): Watch = session(provider) {
+        val response = call("vod", "create_link", mapOf("cmd" to movie.command, "series" to "0", "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0") +
+            provider.pin.takeIf { it.isNotBlank() }?.let { mapOf("pin" to it) }.orEmpty())
+        val command = (response as? JSONObject)?.optString("cmd").orEmpty()
+        val media = playableUrl(command) ?: throw UserMessage("The portal did not return a playable HTTP movie link.")
+        // Portal movie ids are only unique within one portal; scope the
+        // title id by provider so watch history/resume never collide across
+        // providers whose portals reuse the same numeric ids.
+        Watch(movie.asTitle().copy(id = "${provider.id}:${movie.id}"), Stream(movie.name, media),
+            headers = mapOf("User-Agent" to agent, "Referer" to address.referer), live = false, provider = provider)
     }
 
     private inner class Session(val p: Provider) {
@@ -259,10 +276,61 @@ class StalkerClient(
             }
             throw UserMessage("The portal returned too many channel pages.")
         }
-        private fun rows(value: Any): List<JSONObject> = when (value) {
-            is JSONArray -> value.objects()
-            is JSONObject -> if (value.has("data")) rows(value.opt("data") ?: JSONArray()) else value.keys().asSequence().mapNotNull { value.optJSONObject(it) }.toList()
-            else -> emptyList()
-        }
+        private fun rows(value: Any): List<JSONObject> = stalkerRows(value)
+        fun playableUrl(command: String): String? = playableUrl(command, address.base, p.url)
     }
+}
+
+/**
+ * Extracts the playable URL from a create_link response command, or null
+ * when the portal returned nothing usable. A loopback URL is only trusted
+ * when it belongs to the portal's own origin.
+ */
+internal fun playableUrl(command: String, base: String, portalUrl: String): String? {
+    val media = Regex("https?://[^\\s\"']+", RegexOption.IGNORE_CASE).find(command)?.value
+        ?: command.trim().takeIf { it.startsWith('/') }?.let { runCatching { URI(base).resolve(it).toString() }.getOrNull() }
+    if (media == null || !isHttp(media)) return null
+    if (URI(media).host.lowercase(Locale.ROOT) in setOf("localhost", "127.0.0.1", "::1", "[::1]") && !sameOrigin(media, portalUrl)) return null
+    return media
+}
+
+/** Rows of a Stalker list response: a bare array, a {data: [...]} envelope, or an id-keyed object. */
+internal fun stalkerRows(value: Any): List<JSONObject> = when (value) {
+    is JSONArray -> value.objects()
+    is JSONObject -> if (value.has("data")) stalkerRows(value.opt("data") ?: JSONArray()) else value.keys().asSequence().mapNotNull { value.optJSONObject(it) }.toList()
+    else -> emptyList()
+}
+
+/** Portal VOD categories and genres share the {id, title} row shape. */
+internal fun parseVodCategories(value: Any): List<VodCategory> = stalkerRows(value).mapNotNull { j ->
+    val id = j.optString("id")
+    if (id.isBlank()) null else VodCategory(id, j.optString("title").ifBlank { j.optString("name") }.ifBlank { "Category $id" })
+}.distinctBy { it.id }
+
+/** Parses one get_ordered_list page of portal VOD movies; rows without an id or play command are unusable and dropped. */
+internal fun parseVodPage(value: Any, base: String): VodPage {
+    val movies = stalkerRows(value).mapNotNull { j ->
+        val id = j.optString("id"); val cmd = j.optString("cmd")
+        if (id.isBlank() || cmd.isBlank()) null else VodMovie(
+            id = id,
+            name = j.optString("name").ifBlank { "Movie $id" },
+            command = cmd,
+            poster = j.optString("screenshot_uri").takeIf { it.isNotBlank() }
+                ?.let { runCatching { URI(base).resolve(it).toString() }.getOrNull() }?.takeIf(::isHttp).orEmpty(),
+            year = j.optString("year"),
+            rating = j.optString("rating").ifBlank { j.optString("rating_imdb") },
+            description = j.optString("description"),
+            duration = j.optString("time"),
+            genres = j.optString("genres_str").ifBlank {
+                (j.optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()).joinToString(", ")
+            },
+        )
+    }
+    val envelope = value as? JSONObject
+    // total_items is -1 when the portal does not report a usable total
+    // (absent, or 0 alongside actual rows): paging then relies on the
+    // full-page rule instead of a bogus total.
+    val reported = if (envelope?.has("total_items") == true) envelope.optInt("total_items") else -1
+    val total = if (reported <= 0 && movies.isNotEmpty()) -1 else reported.coerceAtLeast(0)
+    return VodPage(movies, total, envelope?.optInt("max_page_items", 0) ?: 0)
 }
