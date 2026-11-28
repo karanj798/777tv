@@ -76,6 +76,17 @@ data class VodDetailPage(val rows: List<VodDetailRow>, val totalItems: Int, val 
 data class Watch(val title: Title, val stream: Stream, val episode: Episode? = null, val headers: Map<String, String> = emptyMap(), val live: Boolean = false,
     val provider: Provider? = null, val channel: Channel? = null)
 
+/**
+ * Whether playing this watch writes a stored progress entry — the one
+ * store behind both Continue Watching and resume. Live TV never
+ * records. Portal VOD never records either (Karan's rule, 2026-11-28:
+ * content from the VOD tab must not land in Continue Watching; a
+ * portal watch is the one carrying a provider with no channel, as
+ * StalkerClient.vodWatch builds it). On-Demand watches carry no
+ * provider and record as before.
+ */
+internal fun Watch.recordsProgress(): Boolean = !live && !(provider != null && channel == null)
+
 object Decode {
     fun title(j: JSONObject, fallbackType: String = "movie"): Title {
         val id = j.optString("id").ifBlank { j.optString("imdb_id") }

@@ -16,7 +16,7 @@ import kotlinx.coroutines.sync.withPermit
  * Portal VOD for one Stalker provider, laid out like the portal's own
  * video club: categories on the left, a tall-row list in the middle, and
  * an album card on the right that follows the focused row (large poster,
- * title, description, Play). The list mixes movies and shows the way the
+ * title, description). The list mixes movies and shows the way the
  * portal's own list does; selecting a show walks the portal's drill-down
  * (season, then episode, then file — or a flat episode list when the row
  * carries one) in the same list, with Back climbing out one level at a
@@ -78,7 +78,6 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private val detailDescription = a.text("", 13f)
     private val detailHint = a.text("Select a movie to see details.", 13f, MUTED)
     private val playError = a.text("", 12f, 0xFFFFC4C4.toInt()).apply { visibility = View.GONE }
-    private val play = a.action("Play", "Play movie", prominent = true) { selectedMovie?.let(::startPlayback) }.apply { visibility = View.GONE }
     private var closed = false
     private var browseJob: Job? = null
     private var playJob: Job? = null
@@ -208,7 +207,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             add(detailPoster, height = a.dp(250)); gap(10)
             add(detailName); gap(6); add(detailMeta); gap(4); add(detailGenres); gap(8)
             addView(ScrollView(a).apply { isFocusable = false; addView(detailDescription) }, LinearLayout.LayoutParams(-1, 0, 1f))
-            gap(10); add(playError); gap(6); add(play, width = -2); add(detailHint)
+            gap(10); add(playError); gap(6); add(detailHint)
         }
         fun pane(v: View, weight: Float, gap: Int) {
             body.addView(v, LinearLayout.LayoutParams(0, -1, weight).apply { marginEnd = a.dp(gap) })
@@ -261,7 +260,6 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         if (closed) return
         selectedCategory = category
         drillStack.clear(); drillMovie = null; topFocusTag = null
-        play.isEnabled = true
         updateBreadcrumb()
         for (i in 0 until categories.childCount) (categories.getChildAt(i) as? Button)?.let {
             it.isSelected = it.tag == "vod-category:${category.id}"
@@ -420,7 +418,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         if (movie == null) {
             detailName.text = ""; detailMeta.text = ""; detailGenres.text = ""; detailDescription.text = ""
             a.artwork.show(detailPoster, "", a.dp(200), a.dp(250))
-            play.visibility = View.GONE; detailHint.visibility = View.VISIBLE
+            detailHint.visibility = View.VISIBLE
             return
         }
         detailName.text = movie.name
@@ -429,7 +427,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         detailGenres.text = movie.genres
         detailDescription.text = movie.description
         a.artwork.show(detailPoster, m.repository.artwork(movie.poster), a.dp(200), a.dp(250))
-        play.visibility = View.VISIBLE; detailHint.visibility = View.GONE
+        detailHint.visibility = View.GONE
     }
     private fun updateBreadcrumb() {
         val parts = mutableListOf<String>()
@@ -456,10 +454,6 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
     private fun pushLevel(level: DrillLevel) {
         drillStack += level
-        // The album card stays up while drilling, but its Play button must
-        // not re-enter startPlayback for the show and stack a duplicate
-        // level; it re-enables when the last level pops.
-        play.isEnabled = false
         showLevel(level)
     }
     /** Back from a drill level: restore the rows and focus of the level below (or the top-level list). */
@@ -475,7 +469,6 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         // restarts its own pump below if it still has pages coming.
         if (popped.pager?.done == false) pagerJob?.cancel()
         playError.visibility = View.GONE
-        play.isEnabled = drillStack.isEmpty()
         if (drillStack.isEmpty()) {
             drillMovie = null
             val rows = movies.map { VodRow.TitleRow(it) }
@@ -550,9 +543,9 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         // the re-dispatched drillInto refuses on detailBusy, whose
         // clearing finally cannot run until this handler returns.)
         if (detailBusy) return
-        // Defense in depth for the Play button: while a drill level is
-        // open, starting over would push a duplicate level. Title rows
-        // (the other caller) are not in the list while drilling.
+        // Defense in depth: while a drill level is open, starting over
+        // would push a duplicate level. Title rows are not in the list
+        // while drilling, so this only guards re-entry.
         if (drillStack.isNotEmpty()) return
         // A tap to play outranks background page warming and drill paging.
         prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel()
@@ -759,7 +752,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         }
     }
     private fun updateCountStatusIfTop() { if (drillStack.isEmpty()) updateCountStatus() }
-    /** Guarded entry for plays started outside a play job (Play button, row clicks). Steps already inside a job call [launchWatch] instead. */
+    /** Guarded entry for plays started outside a play job (row clicks). Steps already inside a job call [launchWatch] instead. */
     private fun playMovie(movie: VodMovie, episode: Int) {
         if (closed || playJob?.isActive == true) return
         prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel()

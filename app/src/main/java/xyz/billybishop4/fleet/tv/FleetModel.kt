@@ -361,7 +361,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     }
     fun resume(title: Title, episode: Episode?): Long = if (!preferences.resume) 0L else store.progress().find { it.title.key == title.key && it.episode?.id == episode?.id && !it.finished }?.positionMs ?: 0L
     fun saveProgress(watch: Watch, positionMs: Long, durationMs: Long) {
-        if (!watch.live && positionMs > 0) {
+        if (watch.recordsProgress() && positionMs > 0) {
             store.progress(Progress(watch.title, watch.episode, positionMs, durationMs.coerceAtLeast(0), System.currentTimeMillis()))
             progress = store.progress()
         }
