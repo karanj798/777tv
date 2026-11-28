@@ -16,12 +16,11 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
     private var metaSequence = 0L
     private val guideCache = linkedMapOf<String, Pair<Long, List<GuideProgram>>>()
     private val vodCategoryCache = linkedMapOf<String, List<VodCategory>>()
-    private val vodGenreCache = linkedMapOf<String, List<VodCategory>>()
     private val vodPageCache = linkedMapOf<String, VodPage>()
     private val stalker = StalkerClient(http)
 
     fun refresh() {
-        synchronized(cacheLock) { cacheEpoch++; catalogCache.clear(); homeCache.clear(); searchCache.clear(); metaCache.clear(); metaTokens.clear(); guideCache.clear(); vodCategoryCache.clear(); vodGenreCache.clear(); vodPageCache.clear() }
+        synchronized(cacheLock) { cacheEpoch++; catalogCache.clear(); homeCache.clear(); searchCache.clear(); metaCache.clear(); metaTokens.clear(); guideCache.clear(); vodCategoryCache.clear(); vodPageCache.clear() }
         client.refresh()
     }
     private fun <K, V> remember(cache: MutableMap<K, V>, key: K, value: V, capacity: Int, epoch: Int) = synchronized(cacheLock) {
@@ -103,14 +102,6 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         if (cached != null) return cached
         val result = withContext(Dispatchers.Default) { stalker.vodCategories(p) }
         remember(vodCategoryCache, key, result, 8, epoch)
-        return result
-    }
-    suspend fun vodGenres(p: Provider, category: VodCategory): List<VodCategory> {
-        val key = "${p.hashCode()}/${category.id}"
-        val (cached, epoch) = synchronized(cacheLock) { vodGenreCache[key] to cacheEpoch }
-        if (cached != null) return cached
-        val result = withContext(Dispatchers.Default) { stalker.vodGenres(p, category) }
-        remember(vodGenreCache, key, result, 32, epoch)
         return result
     }
     suspend fun vodMovies(p: Provider, categoryId: String, genreId: String, page: Int): VodPage {

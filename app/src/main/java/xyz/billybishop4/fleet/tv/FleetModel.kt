@@ -10,7 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Section(val label: String) { LIVE("Live TV"), SEARCH("On-Demand") }
+enum class Section(val label: String) { LIVE("Live TV"), VOD("VOD"), SEARCH("On-Demand") }
 internal fun streamLinksFresh(loadedAtMs:Long?,nowMs:Long,ttlMs:Long=300_000L)=loadedAtMs!=null && loadedAtMs>=0 && nowMs>=loadedAtMs && nowMs-loadedAtMs<=ttlMs
 sealed interface Route {
     data class Browse(val section: Section) : Route
@@ -40,7 +40,11 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     val addonDraft:String get()=addonDraftValue
     private var fixtureAddons:List<Addon>?=null
     var repository by state(Repository(addons, stalkerCatalogCache = store.stalkerCatalogCache())); private set
-    private val initialSection = if (preferences.startSection == "Live TV") Section.LIVE else Section.SEARCH
+    private val initialSection = when (preferences.startSection) {
+        "Live TV" -> Section.LIVE
+        "VOD" -> Section.VOD
+        else -> Section.SEARCH
+    }
     var route by state<Route>(Route.Browse(initialSection)); private set
     var section by state(initialSection); private set
     var busy by state(false); private set
@@ -89,20 +93,35 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
 
     val defaultProfile: Provider? get() = providers.firstOrNull { it.kind == "stalker" && it.id == preferences.defaultProfileId }
         ?: providers.firstOrNull { it.kind == "stalker" }
-    init { if (initialSection == Section.LIVE) enterLive(); load() }
+    init {
+        when (initialSection) {
+            Section.LIVE -> enterLive()
+            Section.VOD -> enterVod()
+            Section.SEARCH -> Unit
+        }
+        load()
+    }
     private fun enterLive() {
         val profile = defaultProfile
         if (profile == null) route = Route.Browse(Section.LIVE)
         else route = Route.Channels(profile)
     }
+    /** The VOD section is the default profile's video club; with no profile it lands on the same profiles screen Live TV uses. */
+    private fun enterVod() {
+        val profile = defaultProfile
+        if (profile == null) route = Route.Browse(Section.VOD)
+        else route = Route.Vod(profile)
+    }
     fun top(section: Section) {
         val root=history.isEmpty() && when(section) {
             Section.SEARCH -> route==Route.Browse(Section.SEARCH)
             Section.LIVE -> route is Route.Channels || (route==Route.Browse(Section.LIVE) && defaultProfile==null)
+            Section.VOD -> route is Route.Vod || (route==Route.Browse(Section.VOD) && defaultProfile==null)
         }
         if(this.section==section && root)return
         this.section = section; history.clear(); route = Route.Browse(section)
         if (section == Section.LIVE) enterLive()
+        if (section == Section.VOD) enterVod()
         load()
     }
     fun showProfiles() { section = Section.LIVE; history.clear(); route = Route.Browse(Section.LIVE); load() }
@@ -122,7 +141,8 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         if(history.size>=32)history.removeAt(0)
         history += Location(route,section)
         route = target
-        if(target is Route.Channels || target is Route.Vod)section=Section.LIVE
+        if(target is Route.Channels)section=Section.LIVE
+        if(target is Route.Vod)section=Section.VOD
         load()
     }
     fun back(): Boolean {
@@ -173,6 +193,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
             is Route.Browse -> when (page.section) {
                 Section.SEARCH -> search(searchText)
                 Section.LIVE -> cancelLoad()
+                Section.VOD -> cancelLoad()
             }
             is Route.Detail -> {
                 if(page.title.type=="series")loadSeriesDetail(page)

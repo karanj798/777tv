@@ -70,21 +70,6 @@ internal fun Button.quiet() = apply {
     textSize = 14f; minHeight = context.dp(40); minimumHeight = context.dp(40)
     setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
 }
-/**
- * One item of the Live TV / VOD section bar pinned to the top of both
- * provider screens. Styled like the app chrome tabs in MainActivity:
- * the current section reads as selected, focus gets the white stroke.
- * The "Section <label>" description gives the button a unique tag, so
- * MainActivity's focus restore can find it again with findTag.
- */
-internal fun Context.sectionTab(label: String, selected: Boolean, click: () -> Unit) = action(label, "Section $label") { click() }.apply {
-    isSelected = selected
-    background = StateListDrawable().apply {
-        addState(intArrayOf(android.R.attr.state_focused), round(RAISED, WHITE))
-        addState(intArrayOf(android.R.attr.state_selected), round(RAISED))
-        addState(intArrayOf(), round(Color.TRANSPARENT))
-    }
-}
 internal fun LinearLayout.heading(title: String, subtitle: String = "") {
     add(context.text(title, 25f, bold = true).apply { maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END }); gap(6)
     if (subtitle.isNotEmpty()) add(context.text(subtitle, 14f, MUTED).apply { maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END })
