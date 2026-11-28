@@ -30,18 +30,34 @@ import kotlinx.coroutines.sync.withPermit
  */
 internal class VodScreen(private val a: MainActivity, private val provider: Provider) : NativeScreen {
     private val m = a.model
+    // The anonymous root view references drillStack/popLevel, which are
+    // declared further down; that is safe only because no key event can
+    // be dispatched before the screen is fully constructed and attached.
     override val view = object : LinearLayout(a) {
         override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
             // While a drill level is open, Back pops one level instead of
-            // leaving the screen; the event is consumed on the way down so
-            // the activity's back handling never sees it.
-            if (event?.keyCode == KeyEvent.KEYCODE_BACK && drillStack.isNotEmpty()) {
-                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) popLevel()
-                return true
+            // leaving the screen. Consumption is stateful: a DOWN consumed
+            // for a pop also consumes its matching UP, even when the pop
+            // emptied the stack, so one press can never both pop a level
+            // and leave the screen.
+            if (event?.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (drillStack.isNotEmpty()) {
+                        if (event.repeatCount == 0) popLevel()
+                        backDownConsumed = true
+                        return true
+                    }
+                    backDownConsumed = false
+                } else if (event.action == KeyEvent.ACTION_UP && backDownConsumed) {
+                    backDownConsumed = false
+                    return true
+                }
             }
             return super.dispatchKeyEvent(event)
         }
     }.apply { orientation = LinearLayout.VERTICAL }
+    /** True between consuming a Back DOWN for a drill pop and its matching UP. */
+    private var backDownConsumed = false
     private val status = a.text("", 12f, MUTED)
     private val breadcrumb = a.text("", 13f, MUTED).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = View.GONE }
     private val categories = recyclerView("vod-categories")
@@ -218,6 +234,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         if (closed) return
         selectedCategory = category
         drillStack.clear(); drillMovie = null; topFocusTag = null
+        play.isEnabled = true
         updateBreadcrumb()
         for (i in 0 until categories.childCount) (categories.getChildAt(i) as? Button)?.let {
             it.isSelected = it.tag == "vod-category:${category.id}"
@@ -406,11 +423,15 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
     private fun rowTag(row: VodRow): String = when (row) {
         is VodRow.TitleRow -> "title:${row.movie.asTitle().key}"
-        is VodRow.DetailRow -> "vod-detail:${row.row.kind}:${row.row.id}"
+        is VodRow.DetailRow -> "vod-detail:${row.row.kind}:${row.row.id}:${row.row.seriesNumber}"
         is VodRow.FlatEpisodeRow -> "vod-flat:${row.movie.id}:${row.episode}"
     }
     private fun pushLevel(level: DrillLevel) {
         drillStack += level
+        // The album card stays up while drilling, but its Play button must
+        // not re-enter startPlayback for the show and stack a duplicate
+        // level; it re-enables when the last level pops.
+        play.isEnabled = false
         showLevel(level)
     }
     /** Back from a drill level: restore the rows and focus of the level below (or the top-level list). */
@@ -418,25 +439,28 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         if (drillStack.isEmpty()) return
         drillStack.removeAt(drillStack.lastIndex)
         playError.visibility = View.GONE
+        play.isEnabled = drillStack.isEmpty()
         if (drillStack.isEmpty()) {
             drillMovie = null
-            rowAdapter.submitList(movies.map { VodRow.TitleRow(it) }) {
-                topFocusTag?.let { focusListTag(it) }
-            }
+            val rows = movies.map { VodRow.TitleRow(it) }
+            rowAdapter.submitList(rows) { restoreLevelFocus(topFocusTag, rows) }
             updateCountStatus()
             if (movies.isEmpty()) showEmpty("No movies here", "This category has no movies to show.") else hideEmpty()
         } else {
             val level = drillStack.last()
-            rowAdapter.submitList(level.rows) {
-                level.focusTag?.let { focusListTag(it) }
-            }
+            rowAdapter.submitList(level.rows) { restoreLevelFocus(level.focusTag, level.rows) }
         }
         updateBreadcrumb()
     }
-    /** Scrolls the row carrying [tag] into view and focuses it once it is laid out, mirroring restoreFocus. */
-    private fun focusListTag(tag: String) {
+    /** Focus the row a level remembers, or its first row when the remembered tag is gone or stale. */
+    private fun restoreLevelFocus(tag: String?, rows: List<VodRow>) {
+        if (tag != null && focusListTag(tag)) return
+        rows.firstOrNull()?.let { focusListTag(rowTag(it)) }
+    }
+    /** Scrolls the row carrying [tag] into view and focuses it once it is laid out, mirroring restoreFocus. False when no row carries the tag. */
+    private fun focusListTag(tag: String): Boolean {
         val position = rowAdapter.currentList.indexOfFirst { rowTag(it) == tag }
-        if (position < 0) return
+        if (position < 0) return false
         list.scrollToPosition(position)
         val inputGeneration = a.focusInputGeneration
         val listener = object : ViewTreeObserver.OnPreDrawListener {
@@ -451,6 +475,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             }
         }
         list.viewTreeObserver.addOnPreDrawListener(listener); list.invalidate()
+        return true
     }
     private fun onRowClick(row: VodRow) {
         when (row) {
@@ -478,6 +503,10 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
      */
     private fun startPlayback(movie: VodMovie) {
         if (playJob?.isActive == true) return
+        // Defense in depth for the Play button: while a drill level is
+        // open, starting over would push a duplicate level. Title rows
+        // (the other caller) are not in the list while drilling.
+        if (drillStack.isNotEmpty()) return
         // A tap to play outranks background page warming.
         prefetchJob?.cancel()
         playError.visibility = View.GONE
@@ -690,7 +719,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
                     a.artwork.show(thumb, a.model.repository.artwork(movie.poster), a.dp(52), a.dp(72))
                 }
                 is VodRow.DetailRow -> {
-                    tag = "vod-detail:${row.row.kind}:${row.row.id}"
+                    tag = "vod-detail:${row.row.kind}:${row.row.id}:${row.row.seriesNumber}"
                     contentDescription = row.row.name
                     thumb.visibility = View.GONE
                     name.text = row.row.name
