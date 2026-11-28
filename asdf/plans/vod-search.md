@@ -91,6 +91,19 @@ large type and the same unmissable focus treatment as Live
    re-runs the search's loaded pages through the existing restore
    flow; the repository page cache serves already-fetched pages
    without new portal calls.
+8. **Search is a top-level control** (added at code review,
+   2026-11-28). While a drill level is open, the field is frozen on
+   the active query and leaves the focus chain; entering a level
+   discards pending (not-yet-fired) typing. A category switch first
+   syncs the query from the field — a typed ≥3-char query becomes
+   the search, an emptied field ends it, partial 1–2 characters
+   reset to the active query — and cancels any pending debounce, so
+   a switch always makes exactly one fetch with the query the user
+   sees, and field, breadcrumb and results cannot diverge.
+9. **Focus knows the field** (added at code review). With a search
+   showing no results, `focusTarget()` returns the search field —
+   Live's behavior for the same state — and `restoreFocus()` handles
+   the field's and Clear's focus tags.
 
 ## Changes
 

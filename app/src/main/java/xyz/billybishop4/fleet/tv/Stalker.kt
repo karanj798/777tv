@@ -171,8 +171,8 @@ class StalkerClient(
     }
     suspend fun vodCategories(provider: Provider): List<VodCategory> = session(provider) { vodCategories() }
     suspend fun vodGenres(provider: Provider, category: VodCategory): List<VodCategory> = session(provider) { vodGenres(category) }
-    suspend fun vodList(provider: Provider, categoryId: String, genreId: String, page: Int): VodPage = session(provider) {
-        vodListPage(categoryId, genreId, page)
+    suspend fun vodList(provider: Provider, categoryId: String, genreId: String, page: Int, search: String = ""): VodPage = session(provider) {
+        vodListPage(categoryId, genreId, page, search)
     }
     /** One page of one series drill-down level (seasons, episodes or files), through one session operation. */
     suspend fun vodSeriesDetailPage(provider: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0", page: Int): VodDetailPage =
@@ -314,8 +314,8 @@ class StalkerClient(
                 parseVodCategories(call("vod", "get_genres_by_category_alias", mapOf("cat_alias" to category.alias)))
             else
                 parseVodCategories(call("vod", "get_genres_by_category", mapOf("cat_id" to category.id)))
-        suspend fun vodListPage(categoryId: String, genreId: String, page: Int): VodPage =
-            parseVodPage(call("vod", "get_ordered_list", vodBrowseParams(categoryId, genreId, page = page)), address.base)
+        suspend fun vodListPage(categoryId: String, genreId: String, page: Int, search: String = ""): VodPage =
+            parseVodPage(call("vod", "get_ordered_list", vodBrowseParams(categoryId, genreId, page = page, search = search)), address.base)
         suspend fun vodDetailPage(categoryId: String, genreId: String, movieId: String, seasonId: String, episodeId: String, page: Int): VodDetailPage =
             parseVodDetail(call("vod", "get_ordered_list", vodBrowseParams(categoryId, genreId, movieId, seasonId, episodeId, page)))
         suspend fun catalog(): StalkerCatalog {
@@ -411,12 +411,17 @@ internal class LruMap<K, V>(private val capacity: Int, private val onEvict: (V) 
  * drill-down ids are always present (zeroed at the top level), the default
  * sort is the client's first sort-menu entry ("added", newest first), and
  * "all genres" is the client's "*" wildcard, which the server treats as no
- * genre filter. fav/hd/not_ended are the client's defaults.
+ * genre filter. fav/hd/not_ended are the client's defaults. A top-level
+ * search is the same call plus the client's "search" entry (its
+ * video_search sets load_params.search and reloads, scoped to the current
+ * category); the key is sent only while a query is active, so plain browse
+ * and drill-down requests keep the exact shape they have always had.
  */
-internal fun vodBrowseParams(categoryId: String, genreId: String, movieId: String = "0", seasonId: String = "0", episodeId: String = "0", page: Int): Map<String, String> = linkedMapOf(
+internal fun vodBrowseParams(categoryId: String, genreId: String, movieId: String = "0", seasonId: String = "0", episodeId: String = "0", page: Int, search: String = ""): Map<String, String> = linkedMapOf(
     "movie_id" to movieId, "season_id" to seasonId, "episode_id" to episodeId,
     "category" to categoryId, "genre" to genreId, "sortby" to "added",
-    "fav" to "0", "hd" to "0", "not_ended" to "0", "p" to page.toString())
+    "fav" to "0", "hd" to "0", "not_ended" to "0", "p" to page.toString()
+).apply { if (search.isNotBlank()) put("search", search) }
 
 /**
  * Page count of a vod list from its reported total and page size, or null
