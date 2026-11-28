@@ -83,6 +83,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private var browseJob: Job? = null
     private var playJob: Job? = null
     private var detailJob: Job? = null
+    private var pagerJob: Job? = null
     private var prefetchJob: Job? = null
     /** True only while a drill level's first page is in flight; row taps are ignored until it lands, then stay live while tail pages append. */
     private var detailBusy = false
@@ -268,7 +269,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         val g = ++generation
         // One fetch per switch: page 1 of the category's full list. The
         // list renders the moment it lands.
-        prefetchJob?.cancel(); detailJob?.cancel()
+        prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel()
         loadId++; loadingPage = false
         movies.clear(); byKey.clear(); page = 0; total = 0; pageSize = 0; lastPageCount = 0
         rowAdapter.submitList(emptyList())
@@ -463,7 +464,15 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     /** Back from a drill level: restore the rows and focus of the level below (or the top-level list). */
     private fun popLevel() {
         if (drillStack.isEmpty()) return
-        drillStack.removeAt(drillStack.lastIndex)
+        // Back also aborts a deeper level's first-page load still in
+        // flight, so it cannot land afterwards and undo the pop; the
+        // load id guard keeps the cancelled load's cleanup from
+        // clearing a newer load's busy flag.
+        if (detailBusy) { detailJob?.cancel(); detailBusy = false }
+        val popped = drillStack.removeAt(drillStack.lastIndex)
+        // Stop the popped level's background appends; the level below
+        // restarts its own pump below if it still has pages coming.
+        if (popped.pager?.done == false) pagerJob?.cancel()
         playError.visibility = View.GONE
         play.isEnabled = drillStack.isEmpty()
         if (drillStack.isEmpty()) {
@@ -532,12 +541,18 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
      */
     private fun startPlayback(movie: VodMovie) {
         if (playJob?.isActive == true) return
+        // A drill level's first page is in flight: ignore the tap and let
+        // the load land, exactly as the play-job guard did before
+        // progressive paging. (Cancelling here would strand the drill:
+        // the re-dispatched drillInto refuses on detailBusy, whose
+        // clearing finally cannot run until this handler returns.)
+        if (detailBusy) return
         // Defense in depth for the Play button: while a drill level is
         // open, starting over would push a duplicate level. Title rows
         // (the other caller) are not in the list while drilling.
         if (drillStack.isNotEmpty()) return
         // A tap to play outranks background page warming and drill paging.
-        prefetchJob?.cancel(); detailJob?.cancel()
+        prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel()
         playError.visibility = View.GONE
         when (vodRowFlow(movie)) {
             VodRowFlow.PLAY -> playMovie(movie, 0)
@@ -567,7 +582,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         onFirst: suspend (VodDetailAccumulator, Boolean) -> Unit,
     ) {
         val category = selectedCategory ?: return
-        detailJob?.cancel()
+        detailJob?.cancel(); pagerJob?.cancel()
         val id = ++detailLoadId
         detailBusy = true
         val g = generation
@@ -610,9 +625,12 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         val pager = level.pager ?: return
         if (pager.done || closed) return
         val category = selectedCategory ?: return
-        detailJob?.cancel()
+        // The pump runs in its own job: pushDetailLevel calls this from
+        // inside the first-page load job, and cancelling that job from
+        // here would silently kill any step the load takes after the push.
+        pagerJob?.cancel()
         val g = generation
-        detailJob = a.lifecycleScope.launch {
+        pagerJob = a.lifecycleScope.launch {
             while (!pager.done) {
                 if (closed || g != generation || drillMovie?.id != pager.movieId || drillStack.none { it === level }) break
                 val result = try {
@@ -714,6 +732,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             var files = acc.rows.filter { it.kind == VodDetailKind.FILE }
             var more = hasMore
             var page = 2
+            var failure: Exception? = null
             // The episode's files may sit past page 1 on a portal whose
             // early pages parse to no file rows; keep paging — bounded
             // by the accumulator's stops, so a portal repeating pages
@@ -723,13 +742,16 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
                 val result = try {
                     m.repository.vodSeriesDetailPage(provider, category.id, "*", movie.id, seasonId, episode.id, page)
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { break }
+                catch (e: Exception) { failure = e; break }
                 if (closed || g != generation || drillMovie?.id != movie.id) return@startDetailLoad
                 more = acc.add(result) && page < StalkerClient.MAX_DETAIL_PAGES
                 page++
                 files = acc.rows.filter { it.kind == VodDetailKind.FILE }
             }
+            // Direct play is only for a level that truly has no files; a
+            // fetch failure mid-loop surfaces like a page-1 failure does.
             if (files.isNotEmpty()) openFiles(movie, files, acc, more, crumb = episode.name, episode = episode.seriesNumber, seasonId = seasonId, episodeId = episode.id, nextPage = page)
+            else if (failure != null) { status.text = ""; showPlayError(failure) }
             else launchWatch(movie, episode.seriesNumber)
         }
     }
@@ -737,7 +759,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     /** Guarded entry for plays started outside a play job (Play button, row clicks). Steps already inside a job call [launchWatch] instead. */
     private fun playMovie(movie: VodMovie, episode: Int) {
         if (closed || playJob?.isActive == true) return
-        prefetchJob?.cancel(); detailJob?.cancel()
+        prefetchJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel()
         playError.visibility = View.GONE
         playJob = a.lifecycleScope.launch { launchWatch(movie, episode) }
     }
@@ -811,7 +833,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         }
     }
     override fun close() {
-        closed = true; generation++; browseJob?.cancel(); playJob?.cancel(); detailJob?.cancel(); prefetchJob?.cancel()
+        closed = true; generation++; browseJob?.cancel(); playJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel(); prefetchJob?.cancel()
         categories.adapter = null; list.adapter = null
     }
 
