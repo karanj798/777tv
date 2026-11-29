@@ -37,11 +37,12 @@ internal class VodControls(
     val view = FrameLayout(a).apply { tag = "vod-controls"; visibility = View.GONE; isFocusable = false }
     private val main = Handler(Looper.getMainLooper())
     private val panel = a.column().apply {
-        tag = "vod-panel"; setPadding(0, a.dp(2), 0, a.dp(2))
+        tag = "vod-panel"
         isClickable = true; isFocusable = false
     }
-    private val elapsed = a.text("0:00", 10f)
-    private val remaining = a.text("–:–", 10f, MUTED)
+    private val elapsedTotal = a.text("0:00 / 0:00", 14f).apply { gravity = Gravity.END }
+    private val clock = a.text("", 16f, bold = true).apply { gravity = Gravity.END }
+    private val endsAt = a.text("", 13f, MUTED).apply { gravity = Gravity.END }
     private val feedback = a.text("", 12f, MUTED).apply { visibility = View.GONE }
     private val bar = SeekBar(a).apply {
         tag = "vod-progress"; id = View.generateViewId(); max = 100000
@@ -66,13 +67,13 @@ internal class VodControls(
             addState(intArrayOf(), InsetDrawable(dot(4), a.dp(3)))
         }
     }
-    private val playIcon = ControlIcon(ControlIcon.PAUSE)
-    private val play = iconButton("Pause", "vod-play-pause", playIcon) { togglePlayback() }
-    private val rewind = iconButton("Back $seekSeconds seconds", "vod-rewind", ControlIcon(ControlIcon.REWIND, seekSeconds)) { skip(-1) }
-    private val forward = iconButton("Forward $seekSeconds seconds", "vod-forward", ControlIcon(ControlIcon.FORWARD, seekSeconds)) { skip(1) }
-    private val trackButton = iconButton("Audio & subtitles", "vod-tracks", ControlIcon(ControlIcon.TRACKS)) { showTrackOptions() }
+    private val playIcon = ControlIcon(ControlIcon.PAUSE, glyphColor = Color.BLACK)
+    private val play = bigPlayButton()
+    private val rewind = iconButton("Rewind", "vod-rewind", ControlIcon(ControlIcon.REWIND, seekSeconds)) { skip(-1) }
+    private val forward = iconButton("Forward", "vod-forward", ControlIcon(ControlIcon.FORWARD, seekSeconds)) { skip(1) }
+    private val subtitlesButton = iconButton("Subtitles", "vod-subtitles", ControlIcon(ControlIcon.SUBTITLES)) { chooseTrack(C.TRACK_TYPE_TEXT) }
+    private val audioButton = iconButton("Audio track", "vod-audio", ControlIcon(ControlIcon.AUDIO)) { chooseTrack(C.TRACK_TYPE_AUDIO) }
     private val options = iconButton("Picture controls", "vod-options", ControlIcon(ControlIcon.SETTINGS)) { openPictureControls() }
-    private val closeButton = iconButton("Back to streams", "vod-close", ControlIcon(ControlIcon.CLOSE)) { exit() }
     private var closed = false
     private var touchPosition: Long? = null
     private var queuedSeek: Long? = null
@@ -87,8 +88,8 @@ internal class VodControls(
     private val consumedKeys = HashMap<Int, Long>()
     private var priorPlayIntent = player.playWhenReady
     private var priorState = player.playbackState
-    private var elapsedSecond = Long.MIN_VALUE
-    private var remainingSecond = Long.MIN_VALUE
+    private var lastElapsedTotal = ""
+    private var clockSecond = Long.MIN_VALUE
     private var reportedInset = 0
     private val insetLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> publishInset() }
     private val ticker = object : Runnable {
@@ -123,59 +124,49 @@ internal class VodControls(
     }
     init {
         require(!watch.live) { "Live TV does not have transport controls" }
-        view.addView(View(a).apply {
+        // Clock block, top-right: informational only, never focusable.
+        clock.setShadowLayer(a.dp(2).toFloat(), 0f, a.dp(1).toFloat(), Color.BLACK)
+        endsAt.setShadowLayer(a.dp(2).toFloat(), 0f, a.dp(1).toFloat(), Color.BLACK)
+        val clockBlock = a.column().apply {
+            tag = "vod-clock-block"; gravity = Gravity.END; isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xAA000000.toInt(), Color.TRANSPARENT))
-        }, FrameLayout.LayoutParams(-1, a.dp(112), Gravity.TOP))
-        view.addView(View(a).apply {
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.TRANSPARENT, 0xB3000000.toInt()))
-        }, FrameLayout.LayoutParams(-1, a.dp(132), Gravity.BOTTOM))
-        val title = a.column().apply {
-            add(a.text(watch.title.name, 17f, bold = true).apply { tag = "vod-title"; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setShadowLayer(a.dp(2).toFloat(), 0f, a.dp(1).toFloat(), Color.BLACK) })
-            watch.episode?.let { episode -> gap(3); add(a.text(episode.label, 11f, MUTED).apply { tag = "vod-episode"; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setShadowLayer(a.dp(2).toFloat(), 0f, a.dp(1).toFloat(), Color.BLACK) }) }
+            add(clock, width = -2); gap(2); add(endsAt, width = -2)
         }
+        view.addView(clockBlock, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, a.dp(20), a.dp(40), 0) })
+        // Bottom block on a gradient scrim: title block, the existing seek
+        // bar full-width, then the control row with elapsed/total at its end.
+        // The panel is this whole block, so the subtitle inset published
+        // from its height clears all of it.
+        panel.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.TRANSPARENT, 0xE6000000.toInt()))
         feedback.setShadowLayer(a.dp(2).toFloat(), 0f, a.dp(1).toFloat(), Color.BLACK)
-        val header = a.column().apply {
-            tag = "vod-header"
-            add(a.row().apply {
-                addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(closeButton, LinearLayout.LayoutParams(a.dp(44), a.dp(44)).apply { marginStart = a.dp(12) })
-            })
-            add(feedback)
+        val titleBlock = a.column().apply {
+            setPadding(a.dp(40), a.dp(28), a.dp(40), 0)
+            add(a.text(watch.title.name, 28f, bold = true).apply { tag = "vod-title"; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setShadowLayer(a.dp(2).toFloat(), 0f, a.dp(1).toFloat(), Color.BLACK) })
+            episodeLine(watch.episode)?.let { line -> gap(4); add(a.text(line, 14f, MUTED).apply { tag = "vod-episode"; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setShadowLayer(a.dp(2).toFloat(), 0f, a.dp(1).toFloat(), Color.BLACK) }) }
+            gap(4); add(feedback)
         }
-        view.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(a.dp(40), a.dp(20), a.dp(40), 0) })
-        val timeHeight = maxOf(a.dp(14), elapsed.lineHeight, remaining.lineHeight)
-        val stripHeight = a.dp(44)
-        bar.setPadding(a.dp(6), 0, a.dp(6), timeHeight)
+        panel.add(titleBlock)
+        bar.setPadding(a.dp(6), 0, a.dp(6), 0)
+        panel.addView(bar, LinearLayout.LayoutParams(-1, a.dp(44)))
         panel.add(a.row().apply {
-            val transport = a.row().apply {
-                addView(rewind, LinearLayout.LayoutParams(a.dp(44), a.dp(44)))
-                addView(play, LinearLayout.LayoutParams(a.dp(44), a.dp(44)).apply { marginStart = a.dp(2); marginEnd = a.dp(2) })
-                addView(forward, LinearLayout.LayoutParams(a.dp(44), a.dp(44)))
-            }
-            addView(transport, LinearLayout.LayoutParams(-2, a.dp(44)))
-            addView(FrameLayout(a).apply {
-                addView(bar, FrameLayout.LayoutParams(-1, a.dp(44), Gravity.TOP))
-                addView(a.row().apply {
-                    addView(elapsed, LinearLayout.LayoutParams(0, -2, 1f)); add(remaining, width = -2)
-                }, FrameLayout.LayoutParams(-1, timeHeight, Gravity.BOTTOM).apply { leftMargin = a.dp(4); rightMargin = a.dp(4) })
-            }, LinearLayout.LayoutParams(0, stripHeight, 1f).apply { marginStart = a.dp(16); marginEnd = a.dp(16) })
-            addView(trackButton, LinearLayout.LayoutParams(a.dp(44), a.dp(44)).apply { marginEnd = a.dp(8) })
-            addView(options, LinearLayout.LayoutParams(a.dp(44), a.dp(44)))
-        }, height = stripHeight)
-        bar.nextFocusUpId = closeButton.id; bar.nextFocusDownId = play.id
-        closeButton.nextFocusDownId = bar.id; closeButton.nextFocusLeftId = bar.id
-        closeButton.nextFocusUpId = closeButton.id; closeButton.nextFocusRightId = closeButton.id
-        val bottom = listOf(rewind, play, forward, trackButton, options)
+            setPadding(a.dp(40), a.dp(4), a.dp(40), a.dp(20))
+            addView(play, LinearLayout.LayoutParams(a.dp(60), a.dp(60)))
+            addView(rewind, LinearLayout.LayoutParams(a.dp(48), a.dp(48)).apply { marginStart = a.dp(10) })
+            addView(forward, LinearLayout.LayoutParams(a.dp(48), a.dp(48)).apply { marginStart = a.dp(4) })
+            addView(subtitlesButton, LinearLayout.LayoutParams(a.dp(48), a.dp(48)).apply { marginStart = a.dp(4) })
+            addView(audioButton, LinearLayout.LayoutParams(a.dp(48), a.dp(48)).apply { marginStart = a.dp(4) })
+            addView(options, LinearLayout.LayoutParams(a.dp(48), a.dp(48)).apply { marginStart = a.dp(4) })
+            addView(elapsedTotal, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        bar.nextFocusUpId = bar.id; bar.nextFocusDownId = play.id
+        val bottom = listOf(play, rewind, forward, subtitlesButton, audioButton, options)
         bottom.forEachIndexed { index, button ->
             button.nextFocusLeftId = bottom[(index - 1).coerceAtLeast(0)].id
             button.nextFocusRightId = bottom[(index + 1).coerceAtMost(bottom.lastIndex)].id
             button.nextFocusUpId = bar.id; button.nextFocusDownId = button.id
         }
-        view.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(a.dp(40), 0, a.dp(40), a.dp(20)) })
+        view.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         view.addOnLayoutChangeListener(insetLayout); panel.addOnLayoutChangeListener(insetLayout)
         view.setOnClickListener { dismiss() }
         panel.setOnTouchListener { _, event -> if (event.actionMasked == MotionEvent.ACTION_DOWN) interacted(); false }
@@ -216,6 +207,23 @@ internal class VodControls(
         })
         view.viewTreeObserver.addOnWindowFocusChangeListener(windowFocus)
         player.addListener(listener)
+    }
+    /** The anchor transport button: a 60dp white-filled circle with a dark glyph and a bright focus ring. */
+    private fun bigPlayButton() = ImageButton(a).apply {
+        contentDescription = "Pause"; tag = "vod-play-pause"; id = View.generateViewId()
+        isFocusable = true; isFocusableInTouchMode = true; scaleType = ImageView.ScaleType.FIT_CENTER; setImageDrawable(playIcon)
+        val inset = a.dp(16)
+        setPadding(inset, inset, inset, inset)
+        fun circle(ring: Int) = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL; setColor(WHITE)
+            if (ring != Color.TRANSPARENT) setStroke(a.dp(4), ring)
+        }
+        background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), circle(0xFFFFD600.toInt()))
+            addState(intArrayOf(android.R.attr.state_pressed), circle(0xFFFFD600.toInt()))
+            addState(intArrayOf(), circle(Color.TRANSPARENT))
+        }
+        stateListAnimator = null; setOnClickListener { interacted(); togglePlayback() }
     }
     private fun iconButton(label: String, tag: String, drawable: ControlIcon, action: () -> Unit) = ImageButton(a).apply {
         contentDescription = label; this.tag = tag; id = View.generateViewId()
@@ -303,10 +311,15 @@ internal class VodControls(
         rewind.alpha = if (seekable) 1f else .4f; forward.alpha = rewind.alpha
         bar.progress = if (total > 0) (at.toDouble() / total * bar.max).toInt() else 0
         bar.secondaryProgress = if (total > 0) (player.bufferedPosition.coerceAtLeast(at).toDouble().coerceAtMost(total.toDouble()) / total * bar.max).toInt() else 0
-        val second = at / 1000
-        if (elapsedSecond != second) { elapsedSecond = second; elapsed.text = format(at) }
-        val left = if (total > 0) (total - at).coerceAtLeast(0) / 1000 else -1
-        if (remainingSecond != left) { remainingSecond = left; remaining.text = if (left < 0) "–:–" else "−${format(left * 1000)}" }
+        val totalText = formatElapsedTotal(at, total)
+        if (lastElapsedTotal != totalText) { lastElapsedTotal = totalText; elapsedTotal.text = totalText }
+        val now = System.currentTimeMillis()
+        if (clockSecond != now / 1000) {
+            clockSecond = now / 1000; clock.text = clockText(now)
+            val ends = endsAtText(now, at, total)
+            if (ends == null) { if (endsAt.visibility != View.GONE) endsAt.visibility = View.GONE }
+            else { endsAt.text = ends; if (endsAt.visibility != View.VISIBLE) endsAt.visibility = View.VISIBLE }
+        }
         val ended = player.playbackState == Player.STATE_ENDED
         val paused = !player.playWhenReady || ended
         playIcon.mode = if (paused) ControlIcon.PLAY else ControlIcon.PAUSE
@@ -337,15 +350,10 @@ internal class VodControls(
         return false
     }
     private fun openPictureControls() { if (!closed) { finishHold(); invalidateTrackRequest(); interacted(); pictureControls() } }
-    private fun showTrackOptions() {
-        finishHold(); invalidateTrackRequest(); interacted()
-        dialog = a.showActions("Audio & subtitles", listOf(
-            "Audio track" to { chooseTrack(C.TRACK_TYPE_AUDIO) },
-            "Subtitles" to { chooseTrack(C.TRACK_TYPE_TEXT) }))
-    }
     private fun invalidateTrackRequest() { trackRequest++; loadingTracks = false; feedback.visibility = View.GONE }
     private fun chooseTrack(type: Int) {
         if (closed) return
+        finishHold(); invalidateTrackRequest(); interacted()
         loadingTracks = true; val token = ++trackRequest; feedback.text = "Loading tracks…"; feedback.visibility = View.VISIBLE
         main.removeCallbacks(hideLater)
         tracks(type) { available -> main.post {
@@ -367,20 +375,14 @@ internal class VodControls(
         dialog?.dismiss(); dialog = null; consumedKeys.clear(); view.visibility = View.GONE
         view.removeOnLayoutChangeListener(insetLayout); panel.removeOnLayoutChangeListener(insetLayout); publishInset()
     }
-    private fun format(ms: Long): String {
-        val seconds = ms.coerceAtLeast(0) / 1000
-        fun two(value: Long) = if (value < 10) "0$value" else value.toString()
-        return if (seconds >= 3600) "${seconds / 3600}:${two(seconds / 60 % 60)}:${two(seconds % 60)}"
-        else "${seconds / 60}:${two(seconds % 60)}"
-    }
 }
 
 /** Small monochrome vector controls; no bitmap assets or per-frame path allocation. */
-private class ControlIcon(initial: Int, private val seconds: Int = 10) : Drawable() {
-    companion object { const val PLAY=0; const val PAUSE=1; const val REWIND=2; const val FORWARD=3; const val SETTINGS=4; const val CLOSE=5; const val TRACKS=6 }
+internal class ControlIcon(initial: Int, private val seconds: Int = 10, glyphColor: Int = WHITE) : Drawable() {
+    companion object { const val PLAY=0; const val PAUSE=1; const val REWIND=2; const val FORWARD=3; const val SETTINGS=4; const val CLOSE=5; const val TRACKS=6; const val SUBTITLES=7; const val AUDIO=8 }
     var mode = initial
         set(value) { if (field != value) { field = value; invalidateSelf() } }
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = WHITE; strokeWidth = 2.2f; strokeCap = Paint.Cap.ROUND }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = glyphColor; strokeWidth = 2.2f; strokeCap = Paint.Cap.ROUND }
     private val path = Path()
     private val skipLabel = seconds.toString()
     override fun draw(canvas: Canvas) {
@@ -398,6 +400,8 @@ private class ControlIcon(initial: Int, private val seconds: Int = 10) : Drawabl
             SETTINGS -> { paint.style=Paint.Style.STROKE;canvas.drawLine(5f,8f,27f,8f,paint);canvas.drawLine(5f,16f,27f,16f,paint);canvas.drawLine(5f,24f,27f,24f,paint);paint.style=Paint.Style.FILL;canvas.drawCircle(12f,8f,3f,paint);canvas.drawCircle(22f,16f,3f,paint);canvas.drawCircle(10f,24f,3f,paint) }
             CLOSE -> { paint.style=Paint.Style.STROKE;canvas.drawLine(8f,8f,24f,24f,paint);canvas.drawLine(24f,8f,8f,24f,paint) }
             TRACKS -> { paint.style=Paint.Style.STROKE;canvas.drawRoundRect(3f,5f,29f,27f,4f,4f,paint);canvas.drawLine(8f,13f,14f,13f,paint);canvas.drawLine(18f,13f,24f,13f,paint);canvas.drawLine(8f,20f,24f,20f,paint) }
+            SUBTITLES -> { paint.style=Paint.Style.STROKE;canvas.drawRoundRect(3f,6f,29f,26f,4f,4f,paint);paint.style=Paint.Style.FILL;paint.textSize=12f;paint.typeface=Typeface.DEFAULT_BOLD;paint.textAlign=Paint.Align.CENTER;canvas.drawText("CC",16f,21f,paint) }
+            AUDIO -> { paint.style=Paint.Style.FILL;path.reset();path.moveTo(5f,13f);path.lineTo(10f,13f);path.lineTo(17f,7f);path.lineTo(17f,25f);path.lineTo(10f,19f);path.lineTo(5f,19f);path.close();canvas.drawPath(path,paint);paint.style=Paint.Style.STROKE;canvas.drawArc(19f,11f,27f,21f,-50f,100f,false,paint);canvas.drawArc(21f,8f,30f,24f,-50f,100f,false,paint) }
         }
         canvas.restore()
     }
