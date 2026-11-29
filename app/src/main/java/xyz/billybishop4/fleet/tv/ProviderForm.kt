@@ -20,6 +20,20 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
     private val save = a.action("Save", "Save profile", prominent = true) { submit(false) }.apply { id = View.generateViewId() }
     private val test = a.action("Test connection") { submit(true) }.quiet()
     private val inputs = linkedMapOf<String, EditText>()
+    private var vodSyncing = false
+    // The one global VOD flag (Preferences.vodEnabled), edited here during setup and in Settings → Appearance.
+    private val vodCheckbox = CheckBox(a).apply {
+        text = "Display VOD"; contentDescription = "Display VOD"; tag = "checkbox:Display VOD"
+        textSize = 16f; setTextColor(WHITE); background = a.focusBackground()
+        setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10))
+        buttonTintList = android.content.res.ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(WHITE, MUTED))
+        isChecked = m.preferences.vodEnabled
+        setOnCheckedChangeListener { _, checked ->
+            if (!vodSyncing) m.updatePreferences(m.preferences.copy(vodEnabled = checked))
+        }
+    }
 
     private fun field(label: String, get: (Provider) -> String, set: (Provider, String) -> Provider,
         password: Boolean = false, required: Boolean = false, target: LinearLayout = advanced, hint: String = "") {
@@ -50,6 +64,7 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
         field("MAC address", { it.mac }, { p, v -> p.copy(mac = v) }, required = true, target = body, hint = "00:1A:79:00:00:00")
         inputs["MAC address"]?.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         field("Profile name (optional)", { it.name }, { p, v -> p.copy(name = v) }, target = body, hint = "A name for this profile")
+        body.add(vodCheckbox, width = -2); body.gap(14)
         body.add(test, width = -2); body.gap(18)
         body.add(toggle, width = -2); body.gap(10); body.add(advanced)
         test.nextFocusRightId = save.id
@@ -118,6 +133,10 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
         inputs[label]?.requestFocus()
     }
     override fun update() {
+        if (vodCheckbox.isChecked != m.preferences.vodEnabled) {
+            vodSyncing = true
+            try { vodCheckbox.isChecked = m.preferences.vodEnabled } finally { vodSyncing = false }
+        }
         val message = m.error ?: if (m.busy) "Testing connection…" else m.connectionStatus.orEmpty()
         status.text = message; status.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
         status.setTextColor(if (m.error != null) 0xFFFFC4C4.toInt() else MUTED)
