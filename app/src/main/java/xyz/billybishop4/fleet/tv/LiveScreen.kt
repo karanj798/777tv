@@ -295,22 +295,9 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
             return
         }
         val checked = BooleanArray(names.size) { names[it] !in m.hiddenCategories[provider.id].orEmpty() }
-        val dialog = android.app.AlertDialog.Builder(a).setTitle("Visible categories")
-            .setMultiChoiceItems(names.toTypedArray(), checked) { _, index, visible -> m.setCategoryVisible(provider.id, names[index], visible) }
-            .setNeutralButton("Show all", null).setPositiveButton("Done", null).create()
-        dialog.setOnShowListener {
-            dialog.window?.setBackgroundDrawable(a.round(PANEL)); dialog.window?.decorView?.clipToOutline = true
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).quiet().isAllCaps = false
-            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).quiet().isAllCaps = false
-            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                m.showAllCategories(provider.id)
-                names.indices.forEach { checked[it] = true; dialog.listView.setItemChecked(it, true) }
-            }
-            // Options may have been chosen with a touch/mouse click. Enter
-            // keyboard focus explicitly so the next OK toggles the first row.
-            dialog.listView.requestFocusFromTouch(); dialog.listView.setSelection(0)
-        }
-        dialog.show()
+        a.showCategoryVisibility(names, checked,
+            setVisible = { index, visible -> m.setCategoryVisible(provider.id, names[index], visible) },
+            showAll = { m.showAllCategories(provider.id) })
     }
     private fun hasPreview(c: Channel) = selectedId == c.identity && a.playback != null
     /** Focus only browses. The first OK previews; another OK on that channel expands it. */

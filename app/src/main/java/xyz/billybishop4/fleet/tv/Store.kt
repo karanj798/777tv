@@ -24,16 +24,20 @@ class Store(context: Context) {
     fun preferences(value: Preferences) { prefs.edit().putString("preferences", value.json().toString()).apply() }
     fun favorites(): Set<String> = prefs.getStringSet("channel-favorites", emptySet())!!.toSet()
     fun favorites(value: Set<String>) { prefs.edit().putStringSet("channel-favorites", value.toSet()).apply() }
-    fun hiddenCategories(): Map<String, Set<String>> = runCatching {
-        val data = JSONObject(prefs.getString("hidden-channel-categories", "{}")!!)
+    fun hiddenCategories() = readHiddenCategories("hidden-channel-categories")
+    fun hiddenCategories(value: Map<String, Set<String>>) = writeHiddenCategories("hidden-channel-categories", value)
+    fun hiddenVodCategories() = readHiddenCategories("hidden-vod-categories")
+    fun hiddenVodCategories(value: Map<String, Set<String>>) = writeHiddenCategories("hidden-vod-categories", value)
+    private fun readHiddenCategories(key: String): Map<String, Set<String>> = runCatching {
+        val data = JSONObject(prefs.getString(key, "{}")!!)
         data.keys().asSequence().mapNotNull { id -> data.optJSONArray(id)?.let { groups ->
             id to (0 until groups.length()).mapNotNull { groups.opt(it) as? String }.toSet()
         } }.toMap()
     }.getOrDefault(emptyMap())
-    fun hiddenCategories(value: Map<String, Set<String>>) {
+    private fun writeHiddenCategories(key: String, value: Map<String, Set<String>>) {
         val data = JSONObject()
         value.forEach { (id, groups) -> if (groups.isNotEmpty()) data.put(id, JSONArray(groups.sorted())) }
-        prefs.edit().putString("hidden-channel-categories", data.toString()).apply()
+        prefs.edit().putString(key, data.toString()).apply()
     }
     fun clearHistory() { prefs.edit().remove("progress").apply();progressSource=null;progressEntries=emptyList(); readWarning = null }
     fun saved(): List<Title> = Decode.titles(array("saved"))
@@ -96,7 +100,7 @@ class Store(context: Context) {
     }
     fun resetProviders() {
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("fleet-tv-providers") }
-        prefs.edit().remove("providers-encrypted").remove("hidden-channel-categories").apply()
+        prefs.edit().remove("providers-encrypted").remove("hidden-channel-categories").remove("hidden-vod-categories").apply()
         stalkerCatalogCache().clearAll()
     }
     /** Catalog cache rooted in app-private internal storage, never in SharedPreferences. */

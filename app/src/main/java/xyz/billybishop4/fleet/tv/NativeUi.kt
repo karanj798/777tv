@@ -132,6 +132,30 @@ internal fun Context.showActions(title:String,actions:List<Pair<String,()->Unit>
             setOnShowListener { styleDialog(this);listView.requestFocusFromTouch();listView.setSelection(0) };show()
         }
 }
+internal fun Context.showCategoryVisibility(
+    names: List<String>,
+    checked: BooleanArray,
+    setVisible: (Int, Boolean) -> Unit,
+    showAll: () -> Unit,
+    onDismiss: () -> Unit = {},
+): AlertDialog {
+    val restore = captureDialogFocus()
+    return AlertDialog.Builder(this).setTitle("Visible categories")
+        .setMultiChoiceItems(names.toTypedArray(), checked) { _, index, visible -> setVisible(index, visible) }
+        .setNeutralButton("Show all", null).setPositiveButton("Done", null).create().apply {
+            setOnDismissListener { onDismiss(); restore() }
+            setOnShowListener {
+                styleDialog(this)
+                getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                    showAll()
+                    names.indices.forEach { checked[it] = true; listView.setItemChecked(it, true) }
+                }
+                listView.requestFocusFromTouch()
+                listView.setSelection(0)
+            }
+            show()
+        }
+}
 internal fun Context.chooseOption(title:String,values:List<String>,selected:Int,onChoose:(Int)->Unit):AlertDialog? {
     if(values.isEmpty())return null
     val restore=captureDialogFocus()
