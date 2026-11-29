@@ -154,3 +154,49 @@ All existing suites stay green (74 baseline + the new tests).
 - A favorites section anywhere but the VOD category pane.
 - Syncing favorites across devices or with StbEmu — the store
   is local by the user's explicit choice.
+
+## Outcome
+
+Shipped 2026-11-28, merged to main as f73a770 (feature branch
+feature/vod-favorites: ef2cd12 plan, 7127e3e implementation).
+Implemented exactly as branch (b): local store only, zero changes
+to Stalker.kt/Repository.kt (verified byte-identical to main),
+snapshots under the "vod-favorites" prefs key, Favorites
+pseudo-category first in the VOD pane, visible Favorite /
+★ Favorited button on the album card, ★ row markers, local
+search filtering inside the Favorites view, drill-down from
+favorites with category "*".
+
+Reviews: @code-reviewer APPROVE (minor non-blocking notes: a
+theoretical "favorites" sentinel collision with a portal category
+id — portal ids are numeric in practice; Store's decode loop is
+covered by inspection rather than a direct unit test, since Store
+needs an Android Context). @security-reviewer PASS (no secrets,
+no new network surface, sentinel never reaches the portal,
+malformed entries skipped safely, no new data-at-rest exposure
+class).
+
+Tests: full app compiles clean; pure-JVM suites 79/79 (74
+baseline + 5 new VodFavoritesTest: JSON round-trip incl. all
+hasFiles states, toggle symmetry, per-provider isolation with
+identical movie ids, malformed-entry skipping, browse-params
+regression pin). MockWebServer suites fail environmentally on
+this VM (HttpFailure -1, JVM TCP denied) with counts identical
+to pristine main (65 run / 46 failures, A/B verified).
+
+APK: ~/workspace/777tv-0.14.1-dev.apk, 6,420,136 bytes,
+SHA-256 47b50367…. verify-apk.sh: APK GATE: PASS (signer
+f693872b…, zipalign OK, resources.arsc Stored, manifest
+xyz.billybishop4.fleet.tv.dev, 11,915 defined classes).
+App-dex parity 659 → 662 defined classes: +VodFavorite,
++VodFavorite$Companion, +1 VodScreen synthetic lambda (the
+favorite button) — every delta explained, no class lost. Only
+classes3.dex changed; all other entries byte-identical to the
+previous build. Same signing key — installs over the top.
+
+TV check is Karan's: in the VOD tab, favorite a movie and a
+show from the album card; Favorites sits first under Categories
+and lists both; the show drills into seasons/episodes; search
+inside Favorites filters by name; unfavoriting in the Favorites
+view removes the row at once; a played favorite stays out of
+Continue Watching and there is still no Play button.
