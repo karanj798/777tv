@@ -24,6 +24,27 @@ default."
   Not on the IPTV profiles page (this is an app-section switch,
   not a provider setting) and not in the reset/data page.
 
+## Two surfaces (refinement, Karan 2026-11-28)
+
+Karan: "during iptv setup provide a checkbox to display vod or
+not". The ONE stored flag (`Preferences.vodEnabled`, global — not
+per-provider) gets TWO editors:
+
+1. **IPTV setup form** (`ProviderForm`, add and edit flows): a
+   checkbox labeled exactly "Display VOD" on the form's main body.
+   VOD usually exists on the source, so setup is where the choice
+   is first offered; the flag is off by default, so a new profile
+   presents it unchecked. It reflects the current flag state and
+   writes through `FleetModel.updatePreferences`, like every other
+   editor.
+2. **Settings toggle** (Appearance page, above "Startup screen"):
+   as designed below.
+
+Both surfaces read and write the same flag through
+`updatePreferences`, so the off-transition guard (leaving a VOD
+route, scrubbing VOD history) applies no matter which surface
+flips it.
+
 ## Design
 
 ### Preference
@@ -133,4 +154,32 @@ match pristine-main counts if run.
 
 ## Outcome
 
-(to be filled in on ship)
+SHIPPED 2026-11-28 on feature/vod-feature-flag (not merged, not
+pushed — reviews follow). Implementation exactly as designed,
+plus the two-surfaces refinement above:
+
+- `Preferences.vodEnabled` (default false, `optBoolean` decode —
+  pre-upgrade JSON without the key decodes off; nothing migrated
+  or wiped).
+- FleetModel: `visibleSections` / `startSectionFor` /
+  `isVodRoute` / `vodRouteBlocked` pure functions; guards in
+  `top`, `open`, `enterVod`, `back`, and the `updatePreferences`
+  off-transition (scrubs VOD history, lands on Live TV, no
+  restart).
+- MainActivity: tabs rebuilt from `model.sections` via
+  `syncTabs()` (called from `topBar()` and `render()`); the VOD
+  tab view is never created while off; `vod` field nullable.
+- Editors: Settings → Appearance toggle above "Startup screen",
+  and the ProviderForm "Display VOD" checkbox (add + edit).
+- Tests: new `VodFeatureFlagTest` (7 tests) — defaults (fresh +
+  upgrade), section lists, startup fallback with the stored value
+  preserved, guard matrix over route shapes, Preferences
+  round-trip both ways, and a request-counting fake-portal test
+  driving probe + Live channels asserting ZERO type=vod requests.
+  Pure-JVM suites 86/86 (79 baseline + 7 new); MockWebServer
+  suites remain environmental (HttpFailure -1, JVM TCP denied).
+- APK: manual pipeline, only classes3.dex replaced (defined
+  classes 662 → 667, +5 explained: MainActivity$WhenMappings,
+  FleetModel/ProviderForm/SettingsScreen synthetic lambdas; zero
+  removals; all other entries byte-identical). verify-apk.sh:
+  APK GATE: PASS. 6,436,520 bytes, SHA-256 6c6be77c…
