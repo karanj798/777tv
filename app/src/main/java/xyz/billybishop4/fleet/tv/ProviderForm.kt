@@ -134,7 +134,8 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
     }
     override fun update() {
         if (vodCheckbox.isChecked != m.preferences.vodEnabled) {
-            vodSyncing = true; vodCheckbox.isChecked = m.preferences.vodEnabled; vodSyncing = false
+            vodSyncing = true
+            try { vodCheckbox.isChecked = m.preferences.vodEnabled } finally { vodSyncing = false }
         }
         val message = m.error ?: if (m.busy) "Testing connection…" else m.connectionStatus.orEmpty()
         status.text = message; status.visibility = if (message.isBlank()) View.GONE else View.VISIBLE

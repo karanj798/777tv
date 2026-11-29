@@ -25,6 +25,28 @@ internal fun startSectionFor(startSection: String, vodEnabled: Boolean): Section
     else -> Section.SEARCH
 }
 internal fun streamLinksFresh(loadedAtMs:Long?,nowMs:Long,ttlMs:Long=300_000L)=loadedAtMs!=null && loadedAtMs>=0 && nowMs>=loadedAtMs && nowMs-loadedAtMs<=ttlMs
+/** A navigation position: the route on screen plus the shell's ambient section at the time. */
+internal data class Location(val route:Route,val section:Section)
+/**
+ * Flag-off history scrub: a VOD route location becomes the Live TV root;
+ * a non-VOD route keeps its screen and only a VOD ambient section corrects
+ * to Live TV; anything else is unchanged.
+ */
+internal fun scrubVodLocation(location: Location): Location = when {
+    isVodRoute(location.route) -> Location(Route.Browse(Section.LIVE), Section.LIVE)
+    location.section == Section.VOD -> location.copy(section = Section.LIVE)
+    else -> location
+}
+/**
+ * Flag-off current-position decision: standing ON a VOD route lands on
+ * Live TV; standing on any other screen (Settings, a provider form, …)
+ * stays on that screen — only a VOD ambient section corrects to Live TV.
+ */
+internal fun vodOffCurrent(route: Route, section: Section): Pair<Route, Section> = when {
+    isVodRoute(route) -> Route.Browse(Section.LIVE) to Section.LIVE
+    section == Section.VOD -> route to Section.LIVE
+    else -> route to section
+}
 sealed interface Route {
     data class Browse(val section: Section) : Route
     data class Detail(val title: Title, val episode:Episode?=null) : Route
@@ -88,7 +110,6 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     var saved by state(store.saved()); private set
     var progress by state(store.progress()); private set
     var searchText by state(""); private set
-    private data class Location(val route:Route,val section:Section)
     private val history = mutableListOf<Location>()
     private data class SearchData(val page:CatalogPage,val titles:List<Title>)
     private var lastSearch:Pair<String,SearchData>?=null
@@ -476,10 +497,12 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     fun updatePreferences(value: Preferences) {
         preferences = Preferences.decode(value.json()); store.preferences(preferences)
         if (!preferences.vodEnabled) {
-            history.removeAll { isVodRoute(it.route) }
-            if (isVodRoute(route) || section == Section.VOD) {
-                section = Section.LIVE; history.clear(); route = Route.Browse(Section.LIVE); enterLive(); load()
-            }
+            val scrubbed = history.map(::scrubVodLocation)
+            history.clear(); history.addAll(scrubbed)
+            val (newRoute, newSection) = vodOffCurrent(route, section)
+            val routeChanged = newRoute != route
+            route = newRoute; section = newSection
+            if (routeChanged) { enterLive(); load() }
         }
     }
     fun toggleFavorite(provider: Provider, channel: Channel) {

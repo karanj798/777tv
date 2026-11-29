@@ -81,12 +81,20 @@ Guards — VOD unreachable by any route while off:
 - `enterVod()` no-ops when off (defense in depth; its callers are
   already guarded).
 - `back()` skips history locations pointing at VOD while off.
-- Toggling off while VOD is on screen (Settings is reachable
-  from the VOD route): `updatePreferences` detects the
-  on→off transition landing on a VOD route/section, scrubs VOD
-  locations from history, and lands the user on Live TV. No
+- Toggling off: `updatePreferences` applies the pure
+  route-based transition (`vodOffCurrent` / `scrubVodLocation`
+  in FleetModel.kt). Standing ON a VOD route lands the user on
+  Live TV; standing on any other screen (Settings, a provider
+  form — which keep `section == VOD` as ambient state when opened
+  from the VOD section) stays on that screen, with only the
+  ambient section corrected to Live TV. History locations are
+  scrubbed in place (VOD routes rewritten to the Live TV root,
+  VOD ambient sections corrected), never wholesale-cleared. No
   restart involved; toggling on likewise takes effect at once
   because the shell re-renders from `preferences` state.
+- Note: "Reset playback and appearance" restores Preferences
+  defaults and therefore also turns VOD off — consistent with
+  every other field's reset semantics.
 
 ### Zero VOD queries while off — audit
 
@@ -164,8 +172,17 @@ plus the two-surfaces refinement above:
 - FleetModel: `visibleSections` / `startSectionFor` /
   `isVodRoute` / `vodRouteBlocked` pure functions; guards in
   `top`, `open`, `enterVod`, `back`, and the `updatePreferences`
-  off-transition (scrubs VOD history, lands on Live TV, no
-  restart).
+  off-transition (route-based landing per the transition above,
+  history scrubbed in place, no restart). Fix round (code review):
+  the off-transition no longer ejects the user from non-VOD
+  screens (Settings / provider forms) — pinned by the
+  `vodOffCurrent` / `scrubVodLocation` matrix in
+  VodFeatureFlagTest; `MainActivity.syncTabs` now inserts/removes
+  only the VOD tab on a flag flip (Live/On-Demand tab ids and
+  focus survive); ProviderForm's `vodSyncing` reset is
+  try-finally. Minor 6 (render() Player early-return) reviewed
+  and accepted as-is: the early return is unreachable for a VOD
+  flag flip while playing, so no change was made.
 - MainActivity: tabs rebuilt from `model.sections` via
   `syncTabs()` (called from `topBar()` and `render()`); the VOD
   tab view is never created while off; `vod` field nullable.

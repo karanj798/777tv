@@ -91,6 +91,39 @@ class VodFeatureFlagTest {
         }
     }
 
+    @Test fun `off transition lands on live tv when standing on a vod route`() {
+        val provider = Provider("p", "Fixture Portal", "http://portal.example/stalker_portal/c/", mac = "00:1A:79:00:00:01")
+        assertEquals(Route.Browse(Section.LIVE) to Section.LIVE, vodOffCurrent(Route.Vod(provider), Section.VOD))
+        assertEquals(Route.Browse(Section.LIVE) to Section.LIVE, vodOffCurrent(Route.Browse(Section.VOD), Section.VOD))
+    }
+
+    @Test fun `off transition stays on non vod screens and only corrects the ambient section`() {
+        // Settings / provider forms keep section==VOD when opened from the VOD
+        // section; unchecking "Display VOD" there must not eject the user.
+        assertEquals(Route.Settings to Section.LIVE, vodOffCurrent(Route.Settings, Section.VOD))
+        assertEquals(Route.AddProvider to Section.LIVE, vodOffCurrent(Route.AddProvider, Section.VOD))
+    }
+
+    @Test fun `off transition leaves a live positioned screen unchanged`() {
+        val provider = Provider("p", "Fixture Portal", "http://portal.example/stalker_portal/c/", mac = "00:1A:79:00:00:01")
+        assertEquals(Route.Channels(provider) to Section.LIVE, vodOffCurrent(Route.Channels(provider), Section.LIVE))
+    }
+
+    @Test fun `history scrub rewrites vod locations and corrects ambient vod sections`() {
+        val provider = Provider("p", "Fixture Portal", "http://portal.example/stalker_portal/c/", mac = "00:1A:79:00:00:01")
+        val history = listOf(
+            Location(Route.Vod(provider), Section.VOD),
+            Location(Route.Browse(Section.VOD), Section.VOD),
+            Location(Route.Settings, Section.VOD),
+            Location(Route.Channels(provider), Section.LIVE))
+        assertEquals(listOf(
+            Location(Route.Browse(Section.LIVE), Section.LIVE),
+            Location(Route.Browse(Section.LIVE), Section.LIVE),
+            Location(Route.Settings, Section.LIVE),
+            Location(Route.Channels(provider), Section.LIVE)),
+            history.map(::scrubVodLocation))
+    }
+
     /** Request-counting in-memory portal, in the StalkerSessionTest FakePortal style: no sockets. */
     private class FakePortal : Http() {
         val queries = CopyOnWriteArrayList<Map<String, String>>()

@@ -139,19 +139,36 @@ class MainActivity : ComponentActivity() {
             addState(intArrayOf(), round(android.graphics.Color.TRANSPARENT))
         }
     }
+    private fun tabParams(section: Section, last: Boolean) = LinearLayout.LayoutParams(when (section) {
+        Section.LIVE -> dp(112)
+        Section.VOD -> dp(84)
+        Section.SEARCH -> dp(132)
+    }, dp(42)).apply { if (!last) marginEnd = dp(6) }
     /** Rebuilds the top-bar tabs from the model's visible sections; the VOD tab is only created while its flag is on. */
     private fun syncTabs() {
         if (model.sections == builtSections) return
+        val sections = model.sections
+        // Minimal diff: when the lists differ ONLY by VOD's presence, insert or
+        // remove just the VOD tab so the Live/On-Demand tab views (ids, focus)
+        // survive a flag flip untouched.
+        val vodOnlyDiff = builtSections.isNotEmpty() &&
+            sections.filter { it != Section.VOD } == builtSections.filter { it != Section.VOD } &&
+            (Section.VOD in sections) != (Section.VOD in builtSections)
+        if (vodOnlyDiff) {
+            if (Section.VOD in sections) {
+                val index = sections.indexOf(Section.VOD)
+                val button = makeTab("VOD", Section.VOD); vod = button
+                tabsRow.addView(button, index, tabParams(Section.VOD, index == sections.lastIndex))
+            } else {
+                vod?.let { tabsRow.removeView(it) }; vod = null
+            }
+            builtSections = sections
+            return
+        }
         tabsRow.removeAllViews()
         vod = null
-        val sections = model.sections
         sections.forEachIndexed { index, section ->
-            val last = index == sections.lastIndex
-            val params = LinearLayout.LayoutParams(when (section) {
-                Section.LIVE -> dp(112)
-                Section.VOD -> dp(84)
-                Section.SEARCH -> dp(132)
-            }, dp(42)).apply { if (!last) marginEnd = dp(6) }
+            val params = tabParams(section, index == sections.lastIndex)
             when (section) {
                 Section.LIVE -> { live = makeTab("Live TV", section); tabsRow.addView(live, params) }
                 Section.VOD -> { val button = makeTab("VOD", section); vod = button; tabsRow.addView(button, params) }
