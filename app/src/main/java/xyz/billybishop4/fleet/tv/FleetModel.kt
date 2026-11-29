@@ -101,6 +101,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     var favorites by state(store.favorites()); private set
     var vodFavorites by state(store.vodFavorites()); private set
     var hiddenCategories by state(store.hiddenCategories().filterKeys { id -> providers.any { it.id == id } }); private set
+    var hiddenVodCategories by state(store.hiddenVodCategories().filterKeys { id -> providers.any { it.id == id } }); private set
     var channelGroup by state("All channels")
     var channelQuery by state("")
     var onlyFavoriteChannels by state(false)
@@ -529,10 +530,25 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         hiddenCategories = hiddenCategories - providerId
         store.hiddenCategories(hiddenCategories)
     }
+    fun setVodCategoryVisible(providerId: String, categoryId: String, visible: Boolean) {
+        if (providers.none { it.id == providerId }) return
+        val hidden = hiddenVodCategories[providerId].orEmpty()
+        saveHiddenVodCategories(providerId, if (visible) hidden - categoryId else hidden + categoryId)
+    }
+    fun showAllVodCategories(providerId: String) = saveHiddenVodCategories(providerId, emptySet())
+
+    private fun saveHiddenVodCategories(providerId: String, hidden: Set<String>) {
+        val updated = if (hidden.isEmpty()) hiddenVodCategories - providerId
+        else hiddenVodCategories + (providerId to hidden)
+        if (updated == hiddenVodCategories) return
+        hiddenVodCategories = updated
+        store.hiddenVodCategories(updated)
+    }
     fun clearHistory() { store.clearHistory(); progress = emptyList() }
     fun resetProviders() {
         try {
             store.resetProviders(); providers = emptyList(); providerStorageError = false; favorites = emptySet(); store.favorites(emptySet()); hiddenCategories = emptyMap(); providerDraft = null
+            hiddenVodCategories = emptyMap()
             updatePreferences(preferences.copy(defaultProfileId = "")); channelProvider = null; channels = emptyList()
             for(i in history.indices)if(history[i].route is Route.Channels || history[i].route is Route.Vod || history[i].route is Route.EditProvider || (history[i].route as? Route.Player)?.watch?.live==true)
                 history[i]=Location(Route.Browse(Section.LIVE),Section.LIVE)
@@ -557,6 +573,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
             favorites = favorites.filterNot { it.startsWith("$id/") }.toSet(); store.favorites(favorites)
             vodFavorites = vodFavorites.filterNot { it.providerId == id }; store.vodFavorites(vodFavorites)
             hiddenCategories = hiddenCategories - id; store.hiddenCategories(hiddenCategories)
+            showAllVodCategories(id)
             if(providerDraft?.id==id)providerDraft=null
             if (channelProvider?.id == id) { channelProvider = null; channels = emptyList(); browsingProvider = "" }
             for(i in history.indices) {

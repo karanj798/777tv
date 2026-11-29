@@ -1,5 +1,6 @@
 package xyz.billybishop4.fleet.tv
 
+import android.app.AlertDialog
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Parcelable
@@ -68,6 +69,10 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private val status = a.text("", 12f, MUTED)
     private val breadcrumb = a.text("", 13f, MUTED).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = View.GONE }
     private val categories = recyclerView("vod-categories")
+    private val editCategories = a.action("Edit categories") { openCategoryVisibility() }.quiet().apply {
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+    }
     private val list = recyclerView("vod-list")
     private val empty = a.column().apply { gravity = Gravity.CENTER; pad(12); visibility = View.GONE }
     private val emptyProgress = ProgressBar(a).apply { isIndeterminate = true; visibility = View.GONE }
@@ -102,6 +107,8 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     /** Sequence for drill loads, so a superseded load's cleanup cannot clear a newer load's [detailBusy]. */
     private var detailLoadId = 0
     private var generation = 0
+    private var providerCategories = emptyList<VodCategory>()
+    private var categoryDialog: AlertDialog? = null
     private var selectedCategory: VodCategory? = null
     private var selectedMovie: VodMovie? = null
     private val movies = mutableListOf<VodMovie>()
@@ -202,7 +209,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         view.add(breadcrumb); view.gap(10)
         val body = a.row().apply { gravity = Gravity.TOP }
         val categoryPane = a.column().apply {
-            add(a.text("Categories", 11f, MUTED)); gap(12)
+            add(editCategories); gap(6)
             categories.adapter = categoryAdapter; categories.layoutManager = LinearLayoutManager(a)
             addView(categories, LinearLayout.LayoutParams(-1, 0, 1f))
         }
@@ -268,22 +275,42 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             try {
                 val result = m.repository.vodCategories(provider)
                 ensureActive(); if (closed || g != generation) return@launch
-                // Favorites is a screen-level pseudo-category above the
-                // portal categories, backed by the local store; a portal
-                // with no categories keeps the exact empty behavior it
-                // has always had.
-                val all = if (result.isEmpty()) result else listOf(VodCategory(FAVORITES_CATEGORY_ID, "Favorites")) + result
-                categoryAdapter.submitList(all)
+                providerCategories = result
                 if (result.isEmpty()) showEmpty("No VOD on this provider", "This portal does not offer a movie library.")
                 else {
-                    val target = restoredCategoryId?.let { id -> all.firstOrNull { it.id == id } }
-                    if (target != null) selectCategory(target, restore = true) else selectCategory(result.first())
+                    editCategories.visibility = View.VISIBLE
+                    applyCategoryVisibility()
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (!closed && g == generation) showEmpty("Couldn't load VOD", (e as? UserMessage)?.message ?: "Check the provider or try again.", "Try again") { loadCategories() }
             }
         }
+    }
+    private fun openCategoryVisibility() {
+        if (providerCategories.isEmpty() || categoryDialog != null) return
+        val hidden = m.hiddenVodCategories[provider.id].orEmpty()
+        categoryDialog = a.showCategoryVisibility(
+            providerCategories.map { it.title },
+            BooleanArray(providerCategories.size) { providerCategories[it].id !in hidden },
+            setVisible = { index, visible -> m.setVodCategoryVisible(provider.id, providerCategories[index].id, visible) },
+            showAll = { m.showAllVodCategories(provider.id) },
+            onDismiss = {
+                categoryDialog = null
+                if (!closed && m.hiddenVodCategories[provider.id].orEmpty() != hidden) applyCategoryVisibility()
+            },
+        )
+    }
+    private fun applyCategoryVisibility() {
+        val hidden = m.hiddenVodCategories[provider.id].orEmpty()
+        val visible = providerCategories.filterNot { it.id in hidden }
+        val favorites = VodCategory(FAVORITES_CATEGORY_ID, "Favorites")
+        val categories = listOf(favorites) + visible
+        categoryAdapter.submitList(categories)
+        val current = selectedCategory?.id
+        if (categories.any { it.id == current }) return
+        val restored = categories.firstOrNull { it.id == restoredCategoryId }
+        selectCategory(restored ?: visible.firstOrNull() ?: favorites, restore = restored != null)
     }
     /**
      * The portal client's own search rule, driven by the field: three
@@ -1045,6 +1072,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
     override fun restoreFocus(tag: String, parentTag: String?): Boolean {
         if (tag == "field:Search") return searchInput.isShown && searchInput.requestFocus()
+        if (tag == "button:Edit categories") return editCategories.isShown && editCategories.requestFocus()
         if (tag == "button:Clear movie search") return clearSearch.isShown && clearSearch.requestFocus()
         // The button's tag keeps its creation-time description, so it
         // stays "button:Add to favorites" even in the Favorited state.
@@ -1092,6 +1120,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
     override fun close() {
         closed = true; generation++; browseJob?.cancel(); searchJob?.cancel(); playJob?.cancel(); detailJob?.cancel(); pagerJob?.cancel(); prefetchJob?.cancel()
+        categoryDialog?.dismiss()
         categories.adapter = null; list.adapter = null
     }
 
