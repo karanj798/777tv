@@ -79,9 +79,11 @@ class VodControlsTest : NativeTestBase() {
         val option = device.findObject(selector)
         val label = option.text.orEmpty(); option.click(); return label
     }
-    private fun tracksMenu(item: String) {
-        ui { a.window.decorView.findTag("vod-tracks")!!.requestFocus() }
-        key(KeyEvent.KEYCODE_DPAD_CENTER); click(item)
+    // The split buttons open their track chooser directly in one press:
+    // "vod-subtitles" -> chooseTrack(C.TRACK_TYPE_TEXT), "vod-audio" -> chooseTrack(C.TRACK_TYPE_AUDIO).
+    private fun tracksMenu(tag: String) {
+        ui { a.window.decorView.findTag(tag)!!.requestFocus() }
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
     }
     private fun focusedTimeline() {
         try { await { tagged("vod-progress")?.hasFocus() == true } }
@@ -197,7 +199,19 @@ class VodControlsTest : NativeTestBase() {
         SystemClock.sleep(400)
         assertEquals("Held seek continued after key-up in ExoPlayer", heldSeeks, seekCount())
         assertTrue(at(40000))
-        assertEquals("Player strip height in ExoPlayer", ui { a.dp(48) }, ui { tagged("vod-panel")!!.height })
+        // The panel is now the whole bottom block (title block + seek bar + control row + padding),
+        // not the old 48dp strip. Assert the inset-relevant behaviour instead of a brittle dp sum
+        // (title/feedback text heights vary with font scale): the panel is taller than the old
+        // strip, its height is exactly the inset publishInset() derives (controls height - panel
+        // top), and it equals the sum of its measured children.
+        assertTrue("Player panel is the whole bottom block, not the old 48dp strip in ExoPlayer",
+            ui { tagged("vod-panel")!!.height > a.dp(48) })
+        assertEquals("Player panel height is the bottom-block height publishInset uses in ExoPlayer",
+            ui { val controls = tagged("vod-controls")!!; val panel = tagged("vod-panel")!!; controls.height - panel.top },
+            ui { tagged("vod-panel")!!.height })
+        assertEquals("Player panel height equals its measured content (title block + seek bar + control row) in ExoPlayer",
+            ui { val panel = tagged("vod-panel") as android.view.ViewGroup; (0 until panel.childCount).sumOf { panel.getChildAt(it).height } },
+            ui { tagged("vod-panel")!!.height })
         screenshot("ios-vod-seek-exoplayer")
 
         val playingAt = info().optLong("positionMs")
@@ -260,15 +274,17 @@ class VodControlsTest : NativeTestBase() {
         ui { a.activePlayer!!.pause() }
         key(KeyEvent.KEYCODE_DPAD_UP); focusedTimeline()
         key(KeyEvent.KEYCODE_DPAD_DOWN); await { tagged("vod-play-pause")?.hasFocus() == true }
-        key(KeyEvent.KEYCODE_DPAD_LEFT); await { tagged("vod-rewind")?.hasFocus() == true }
-        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("vod-play-pause")?.hasFocus() == true }
+        // New row order: play -> rewind -> forward -> subtitles -> audio -> options, clamped at the ends.
+        key(KeyEvent.KEYCODE_DPAD_LEFT); await { tagged("vod-play-pause")?.hasFocus() == true }
+        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("vod-rewind")?.hasFocus() == true }
         key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("vod-forward")?.hasFocus() == true }
-        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("vod-tracks")?.hasFocus() == true }
-        key(KeyEvent.KEYCODE_DPAD_CENTER); click("Subtitles")
+        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("vod-subtitles")?.hasFocus() == true }
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
         choose("Off"); await { ui { a.hasWindowFocus() } }
-        await { tagged("vod-tracks")?.hasFocus() == true }
+        await { tagged("vod-subtitles")?.hasFocus() == true }
         val before = ui { a.activePlayer!!.currentPosition }
         val player = ui { a.activePlayer }
+        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("vod-audio")?.hasFocus() == true }
         key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("vod-options")?.hasFocus() == true }
         assertEquals("Picture controls", ui { tagged("vod-options")?.contentDescription?.toString() })
         key(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -303,16 +319,16 @@ class VodControlsTest : NativeTestBase() {
         await { !info().optBoolean("playing") && ui { !a.activePlayer!!.playWhenReady } }
         await { info().optString("audioTrack").isNotBlank() }
         val originalAudio = info().optString("audioTrack")
-        tracksMenu("Audio track")
+        tracksMenu("vod-audio")
         val frenchLabel = chooseMatching(".*\\b(?:French|fra|fr|fre)\\b.*")
         await(15000) {
             val actual = info().optString("audioTrack")
             actual.lowercase().substringBefore('-') in setOf("fr", "fra", "fre")
         }
         await { ui { a.hasWindowFocus() } }
-        tracksMenu("Subtitles"); choose("Off")
+        tracksMenu("vod-subtitles"); choose("Off")
         await { info().optString("subtitleText").isBlank() && ui { a.hasWindowFocus() } }
-        tracksMenu("Subtitles")
+        tracksMenu("vod-subtitles")
         val englishLabel = chooseMatching(".*\\b(?:English|eng|en)\\b.*")
         await { ui { a.hasWindowFocus() } }
         ui { a.activePlayer!!.seekTo(1500); a.activePlayer!!.play() }
