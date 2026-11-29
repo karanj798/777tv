@@ -210,3 +210,17 @@ plus the two-surfaces refinement above:
   failure counts identical to the pre-fix build (environmental).
   verify-apk.sh: APK GATE: PASS. 6,440,640 bytes,
   SHA-256 36ba9dfc…
+- Reviews: @security-reviewer PASS (full branch + delta
+  re-check). @code-reviewer CHANGES REQUESTED on the first
+  implementation (off-transition ejected users from
+  Settings/ProviderForm on the ambient section check; tests
+  pinned helpers only) → fix round fa60a2d (route-based
+  transition as pure test-pinned functions, minimal tab diff)
+  → delta re-review APPROVE.
+- Merged to main as 513ad18 and pushed. Final APK is the
+  fix-round build above (36ba9dfc…); gate re-run on the
+  delivered file after merge.
+- TV check is Karan's: fresh state shows only Live TV |
+  On-Demand; Settings → Appearance → "Video on Demand (VOD)"
+  On restores the tab without restart; the IPTV setup form's
+  "Display VOD" checkbox reflects and writes the same flag.
