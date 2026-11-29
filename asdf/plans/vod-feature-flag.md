@@ -200,3 +200,13 @@ plus the two-surfaces refinement above:
   FleetModel/ProviderForm/SettingsScreen synthetic lambdas; zero
   removals; all other entries byte-identical). verify-apk.sh:
   APK GATE: PASS. 6,436,520 bytes, SHA-256 6c6be77c…
+- Fix-round APK (fa60a2d): only classes3.dex replaced again
+  (defined classes 667 → 666: `FleetModel$Location` renamed to
+  top-level `Location`, and one FleetModel synthetic lambda
+  dropped — the old removeAll lambda is now the
+  `::scrubVodLocation` method reference; all other APK entries
+  byte-identical apart from signature files). Pure-JVM suites
+  90/90 (86 + 4 new transition tests); MockWebServer suite
+  failure counts identical to the pre-fix build (environmental).
+  verify-apk.sh: APK GATE: PASS. 6,440,640 bytes,
+  SHA-256 36ba9dfc…
