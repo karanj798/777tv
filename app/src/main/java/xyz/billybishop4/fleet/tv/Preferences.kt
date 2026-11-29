@@ -21,6 +21,7 @@ data class Preferences(
     val liveSort: String = "Provider",
     val defaultProfileId: String = "",
     val vodEnabled: Boolean = false,
+    val showVodProviderName: Boolean = true,
 ) {
     fun json() = JSONObject().apply {
         put("startupScreen", startSection); put("largePosters", largePosters)
@@ -31,6 +32,7 @@ data class Preferences(
         put("videoFit", videoFit); put("liveBufferSeconds", liveBufferSeconds); put("liveRetries", liveRetries); put("liveSort", liveSort)
         put("defaultProfileId", defaultProfileId)
         put("vodEnabled", vodEnabled)
+        put("showVodProviderName", showVodProviderName)
     }
     companion object {
         fun decode(j: JSONObject) = Preferences(
@@ -49,6 +51,7 @@ data class Preferences(
             liveRetries = j.optInt("liveRetries", 2).coerceIn(0, 3), liveSort = j.optString("liveSort").takeIf { it in listOf("Provider", "A–Z") } ?: "Provider",
             defaultProfileId = j.optString("defaultProfileId").take(256),
             vodEnabled = j.optBoolean("vodEnabled"),
+            showVodProviderName = j.optBoolean("showVodProviderName", true),
         )
         private fun language(value: String) = value.takeIf { it.isEmpty() || Regex("[a-zA-Z]{2,3}(?:-[a-zA-Z]{2,4})?").matches(it) } ?: ""
     }
