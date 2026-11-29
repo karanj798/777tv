@@ -124,4 +124,33 @@ All existing suites must stay green (pure-JVM baseline 90/90).
 
 ## Outcome
 
-(filled in after merge)
+SHIPPED 2026-11-28. Branch feature/stalker-dead-token-reauth: db78132
+(plan + diagnosis), 7a72ccd (fix), f01b7a4 (BOM/padded-body test added in
+review follow-up); merged to main as a4f10bf and pushed.
+
+- Fix exactly as planned: `Session.call()`'s JSON-parse-failure branch
+  classifies the BOM-stripped, trimmed bare-text bodies —
+  `Authorization failed.` → `ExpiredPortal()` (existing single throttled
+  re-auth), `Access denied.` → denial UserMessage with no re-auth. Nothing
+  else changed; JSON-envelope handling byte-identical.
+- Tests: pure-JVM suites 94/94 (90 baseline + 4 new in StalkerSessionTest:
+  mid-session kill heals with handshakes 1→2 and the healed session is
+  reused; BOM-prefixed/newline-padded body heals; persistent bare-text
+  rejection stops after exactly 2 handshakes in UserMessage; Access denied
+  surfaces the denial with handshakes staying 1). MockWebServer suites:
+  65 run / 46 failures, identical to the pristine-main A/B baseline
+  (environmental, JVM TCP denied).
+- Reviews: @code-reviewer APPROVE (two non-blocking nits; the BOM/whitespace
+  coverage nit was addressed by f01b7a4 before merge). @security-reviewer
+  PASS (no secrets, no new surface, re-auth volume strictly bounded by the
+  pre-existing machinery).
+- APK: manual pipeline, only classes3.dex replaced (defined-class set
+  identical to the previous build, 856 app classes; 11,919 total in gate).
+  ~/workspace/777tv-0.14.1-dev.apk, 6,424,232 bytes, SHA-256 69c9f47d…,
+  verify-apk.sh: APK GATE: PASS, same persistent cert — installs over the
+  top. Previous build was 6,440,640 bytes / 36ba9dfc….
+- Change label: bug fix: dead-token session never healed (bare-text
+  "Authorization failed." misclassified).
+- TV check is Karan's: with 777tv open and working, launch StbEmu on the
+  same server, return to 777tv — Live and VOD should recover on the next
+  load via one re-auth instead of failing until the app is restarted.
