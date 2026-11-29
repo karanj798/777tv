@@ -437,6 +437,21 @@ the existing path), or any Stalker/Stremio code.
 
 ## Outcome
 
-_(Placeholder — filled in when the feature ships: branch commits,
-test counts, review verdicts, APK size/SHA-256 and gate result,
-and the TV-check verdict, in the style of the shipped plans.)_
+Shipped 2026-11-28. Branch feature/player-overlay-nuvio: ab6dcc5
+plan, 0916e35 pure formatters, b44d32e VOD restyle + split track
+buttons, d9f04a0 minimal LiveControls, b4a71a3 instrumented-test
+update, fee40ff dead-code sweep; merged to main at 5851c05 and
+pushed. @code-reviewer: implementation approved, merge blocked
+only on the stale VodControlsTest (fixed in b4a71a3) plus the
+dead-code sweep (fee40ff). @security-reviewer: PASS on all items
+(no secrets, no new logging/network/permissions, recordsProgress
+untouched). Tests: PlayerOverlayTest 14/14 new; full pure-JVM run
+173 tests with 46 failures byte-identical to pristine main
+655f790 (environmental MockWebServer/JVM-TCP set). APK:
+~/workspace/777tv-0.14.1-dev.apk, 6,432,448 bytes, SHA-256
+c4473ec0…, APK GATE: PASS (only classes3.dex changed vs the
+69c9f47d build; 666 → 682 defined classes, none missing).
+Karan's TV check pending: focus walk on the new control row,
+subtitle clearance over the whole bottom block, Live overlay
+Back/MENU behaviour, VOD title still absent from Continue
+Watching.
