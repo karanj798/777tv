@@ -80,7 +80,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private val emptyMessage = a.text("", 12f, MUTED).apply { gravity = Gravity.CENTER }
     private val emptyAction = a.action("", "VOD recovery") {}.quiet().apply { visibility = View.GONE }
     private val detailPoster = ImageView(a).apply {
-        scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; background = a.round(PANEL)
+        scaleType = ImageView.ScaleType.FIT_CENTER; clipToOutline = true; background = a.round(PANEL)
     }
     private val detailName = a.text("", 18f, bold = true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
     private val detailMeta = a.text("", 13f, MUTED)
@@ -200,13 +200,22 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }, recycle = { (it as VodListRow).release() })
 
     init {
-        view.add(a.row().apply {
-            addView(a.text("${provider.name} · VOD", 22f, bold = true).apply {
-                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(status)
-        }); view.gap(8)
-        view.add(breadcrumb); view.gap(10)
+        if (m.preferences.showVodProviderName) {
+            view.add(a.row().apply {
+                addView(a.text("${provider.name} · VOD", 22f, bold = true).apply {
+                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(status)
+            })
+            view.gap(8)
+            view.add(breadcrumb)
+        } else {
+            view.add(a.row().apply {
+                addView(breadcrumb, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(status, LinearLayout.LayoutParams(-2, -2).apply { marginStart = a.dp(12) })
+            })
+        }
+        view.gap(10)
         val body = a.row().apply { gravity = Gravity.TOP }
         val categoryPane = a.column().apply {
             add(editCategories); gap(6)
@@ -235,7 +244,10 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             addView(lists, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         val detailPane = a.column().apply {
-            add(detailPoster, height = a.dp(250)); gap(10)
+            addView(detailPoster, LinearLayout.LayoutParams(a.dp(DETAIL_POSTER_WIDTH_DP), a.dp(DETAIL_POSTER_HEIGHT_DP)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            })
+            gap(10)
             add(detailName); gap(6); add(detailMeta); gap(4); add(detailGenres); gap(8)
             addView(ScrollView(a).apply { isFocusable = false; addView(detailDescription) }, LinearLayout.LayoutParams(-1, 0, 1f))
             gap(10); add(favoriteButton); gap(10); add(playError); gap(6); add(detailHint)
@@ -243,7 +255,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         fun pane(v: View, weight: Float, gap: Int) {
             body.addView(v, LinearLayout.LayoutParams(0, -1, weight).apply { marginEnd = a.dp(gap) })
         }
-        pane(categoryPane, .18f, 14); pane(browsePane, .52f, 18); pane(detailPane, .30f, 0)
+        pane(categoryPane, .27f, 14); pane(browsePane, .47f, 18); pane(detailPane, .26f, 0)
         view.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
@@ -258,8 +270,10 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private fun recyclerView(tag: String) = RecyclerView(a).apply { this.tag = tag; tune(6) }
     /** Category list button in the same style as the Live TV group list. */
     private fun navButton(width: Int) = a.action("") {}.apply {
-        layoutParams = RecyclerView.LayoutParams(width, a.dp(43)).apply { bottomMargin = a.dp(3); marginEnd = a.dp(6) }
-        gravity = Gravity.START or Gravity.CENTER_VERTICAL; maxLines = 1
+        layoutParams = RecyclerView.LayoutParams(width, a.dp(46)).apply { bottomMargin = a.dp(3); marginEnd = a.dp(6) }
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL; maxLines = 2
+        includeFontPadding = false
+        setPadding(a.dp(16), a.dp(4), a.dp(16), a.dp(4))
         ellipsize = android.text.TextUtils.TruncateAt.END; textSize = 13f
         background = android.graphics.drawable.StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), a.round(RAISED, WHITE))
@@ -625,7 +639,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         playError.visibility = View.GONE
         if (movie == null) {
             detailName.text = ""; detailMeta.text = ""; detailGenres.text = ""; detailDescription.text = ""
-            a.artwork.show(detailPoster, "", a.dp(200), a.dp(250))
+            a.artwork.show(detailPoster, "", a.dp(DETAIL_POSTER_WIDTH_DP), a.dp(DETAIL_POSTER_HEIGHT_DP))
             detailHint.visibility = View.VISIBLE
             favoriteButton.visibility = View.GONE
             return
@@ -635,7 +649,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             .filter { !it.isNullOrBlank() }.joinToString(" · ")
         detailGenres.text = movie.genres
         detailDescription.text = movie.description
-        a.artwork.show(detailPoster, m.repository.artwork(movie.poster), a.dp(200), a.dp(250))
+        a.artwork.show(detailPoster, m.repository.artwork(movie.poster), a.dp(DETAIL_POSTER_WIDTH_DP), a.dp(DETAIL_POSTER_HEIGHT_DP))
         detailHint.visibility = View.GONE
         refreshFavoriteButton()
     }
@@ -1146,7 +1160,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
                 addState(intArrayOf(android.R.attr.state_selected), a.round(RAISED))
                 addState(intArrayOf(), a.round(Color.TRANSPARENT))
             }
-            addView(thumb, LayoutParams(a.dp(52), a.dp(72)).apply { marginEnd = a.dp(14) })
+            addView(thumb, LayoutParams(a.dp(THUMB_WIDTH_DP), a.dp(THUMB_HEIGHT_DP)).apply { marginEnd = a.dp(14) })
             addView(a.column().apply { add(name); gap(5); add(meta) }, LayoutParams(0, -2, 1f))
         }
         fun bind(row: VodRow) {
@@ -1159,7 +1173,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
                     name.text = movie.name
                     meta.text = listOf(if (row.fav) "★ Favorite" else null, if (movie.isSeries) "Series" else null, movie.year, movie.genres)
                         .filter { !it.isNullOrBlank() }.joinToString(" · ")
-                    a.artwork.show(thumb, a.model.repository.artwork(movie.poster), a.dp(52), a.dp(72))
+                    a.artwork.show(thumb, a.model.repository.artwork(movie.poster), a.dp(THUMB_WIDTH_DP), a.dp(THUMB_HEIGHT_DP))
                 }
                 is VodRow.DetailRow -> {
                     tag = "vod-detail:${row.row.kind}:${row.row.id}:${row.row.seriesNumber}"
@@ -1188,6 +1202,10 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
 
     private companion object {
+        const val THUMB_WIDTH_DP = 52
+        const val THUMB_HEIGHT_DP = 72
+        const val DETAIL_POSTER_WIDTH_DP = THUMB_WIDTH_DP * 3
+        const val DETAIL_POSTER_HEIGHT_DP = THUMB_HEIGHT_DP * 3
         /** Id of the screen-level Favorites pseudo-category, backed by the local store; it is never sent anywhere. */
         const val FAVORITES_CATEGORY_ID = "favorites"
         /** Typing pause before a search fires; each search is a portal call, so it waits longer than Live's in-memory filter. */

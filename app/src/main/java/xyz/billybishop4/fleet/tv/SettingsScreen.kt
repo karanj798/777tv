@@ -110,6 +110,9 @@ internal class SettingsScreen(private val a: MainActivity) : NativeScreen {
             "Appearance" -> {
                 heading("Navigation")
                 toggle("Video on Demand (VOD)", { m.preferences.vodEnabled }) { m.updatePreferences(m.preferences.copy(vodEnabled = !m.preferences.vodEnabled)) }
+                toggle("Show IPTV provider name in VOD", { m.preferences.showVodProviderName }) {
+                    m.updatePreferences(m.preferences.copy(showVodProviderName = !m.preferences.showVodProviderName))
+                }
                 choice("Startup screen", listOf("On-Demand", "Live TV", "VOD"), { m.preferences.startSection }) { m.updatePreferences(m.preferences.copy(startSection = it)) }
                 choice("Poster size", listOf(false, true), { m.preferences.largePosters }, { if (it) "Large" else "Standard" }) { m.updatePreferences(m.preferences.copy(largePosters = it)) }
                 page.gap(12); heading("Search home")
