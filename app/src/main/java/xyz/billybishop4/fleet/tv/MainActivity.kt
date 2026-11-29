@@ -36,8 +36,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var retry: Button
     private lateinit var loading: ProgressBar
     private lateinit var errorRow:LinearLayout
+    private lateinit var tabsRow: LinearLayout
+    private var builtSections: List<Section> = emptyList()
     private lateinit var live: Button
-    private lateinit var vod: Button
+    private var vod: Button? = null
     private lateinit var search: Button
     private lateinit var settings: Button
     private var screen: NativeScreen? = null
@@ -122,30 +124,48 @@ class MainActivity : ComponentActivity() {
         if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN){pendingFocus=null;focusInputGeneration++}
         return super.dispatchTouchEvent(event)
     }
+    private fun makeTab(label: String, section: Section): Button = action(label) {
+        if(section==Section.SEARCH)focusStates.remove(key(Route.Browse(Section.SEARCH)))
+        model.top(section)
+        if(section==Section.SEARCH && screenRoute==model.route && model.route==Route.Browse(Section.SEARCH)) {
+            pendingFocus=null;screen?.view?.findTag("field:Search movies and shows")?.requestFocus()
+        }
+    }.apply {
+        id=View.generateViewId()
+        tag = "navigation:$label"
+        background = android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), round(RAISED, WHITE))
+            addState(intArrayOf(android.R.attr.state_selected), round(RAISED))
+            addState(intArrayOf(), round(android.graphics.Color.TRANSPARENT))
+        }
+    }
+    /** Rebuilds the top-bar tabs from the model's visible sections; the VOD tab is only created while its flag is on. */
+    private fun syncTabs() {
+        if (model.sections == builtSections) return
+        tabsRow.removeAllViews()
+        vod = null
+        val sections = model.sections
+        sections.forEachIndexed { index, section ->
+            val last = index == sections.lastIndex
+            val params = LinearLayout.LayoutParams(when (section) {
+                Section.LIVE -> dp(112)
+                Section.VOD -> dp(84)
+                Section.SEARCH -> dp(132)
+            }, dp(42)).apply { if (!last) marginEnd = dp(6) }
+            when (section) {
+                Section.LIVE -> { live = makeTab("Live TV", section); tabsRow.addView(live, params) }
+                Section.VOD -> { val button = makeTab("VOD", section); vod = button; tabsRow.addView(button, params) }
+                Section.SEARCH -> { search = makeTab("On-Demand", section); tabsRow.addView(search, params) }
+            }
+        }
+        builtSections = sections
+    }
     private fun topBar(): View {
         val bar = FrameLayout(this).apply { setPadding(dp(24), dp(5), dp(24), dp(5)) }
         bar.addView(text("777tv", 23f, bold = true), FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.CENTER_VERTICAL))
-        val tabs = row()
-        fun tab(label: String, section: Section) = action(label) {
-            if(section==Section.SEARCH)focusStates.remove(key(Route.Browse(Section.SEARCH)))
-            model.top(section)
-            if(section==Section.SEARCH && screenRoute==model.route && model.route==Route.Browse(Section.SEARCH)) {
-                pendingFocus=null;screen?.view?.findTag("field:Search movies and shows")?.requestFocus()
-            }
-        }.apply {
-            id=View.generateViewId()
-            tag = "navigation:$label"
-            background = android.graphics.drawable.StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_focused), round(RAISED, WHITE))
-                addState(intArrayOf(android.R.attr.state_selected), round(RAISED))
-                addState(intArrayOf(), round(android.graphics.Color.TRANSPARENT))
-            }
-        }
-        live = tab("Live TV", Section.LIVE); vod = tab("VOD", Section.VOD); search = tab("On-Demand", Section.SEARCH)
-        tabs.addView(live, LinearLayout.LayoutParams(dp(112), dp(42)).apply { marginEnd=dp(6) })
-        tabs.addView(vod, LinearLayout.LayoutParams(dp(84), dp(42)).apply { marginEnd=dp(6) })
-        tabs.addView(search, LinearLayout.LayoutParams(dp(132), dp(42)))
-        bar.addView(tabs, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        tabsRow = row()
+        syncTabs()
+        bar.addView(tabsRow, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         settings = action("Settings") { model.open(Route.Settings) }.quiet()
         bar.addView(settings, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
         return bar
@@ -299,7 +319,8 @@ class MainActivity : ComponentActivity() {
         }
         if(changed)closePlayback()
         chrome.visibility = if(inlineFullscreen)View.GONE else View.VISIBLE
-        live.isSelected = model.section == Section.LIVE; vod.isSelected = model.section == Section.VOD; search.isSelected = model.section == Section.SEARCH
+        syncTabs()
+        live.isSelected = model.section == Section.LIVE; vod?.isSelected = model.section == Section.VOD; search.isSelected = model.section == Section.SEARCH
         settings.visibility = if (route == Route.Settings) View.INVISIBLE else View.VISIBLE
         val localFeedback=route is Route.Channels || route is Route.Vod || route==Route.Settings || route==Route.Addons || route==Route.AddProvider || route is Route.EditProvider
         error.text = model.error.orEmpty();errorRow.visibility=if(!localFeedback && model.error!=null)View.VISIBLE else View.GONE

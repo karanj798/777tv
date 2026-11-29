@@ -11,6 +11,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class Section(val label: String) { LIVE("Live TV"), VOD("VOD"), SEARCH("On-Demand") }
+/** The shell's section list: VOD exists only while its feature flag is on — never rendered, never queried while off. */
+internal fun visibleSections(vodEnabled: Boolean): List<Section> =
+    if (vodEnabled) listOf(Section.LIVE, Section.VOD, Section.SEARCH) else listOf(Section.LIVE, Section.SEARCH)
+/** True for the two routes that render the VOD section: the video club itself and its no-profile browse root. */
+internal fun isVodRoute(route: Route): Boolean = route is Route.Vod || route == Route.Browse(Section.VOD)
+/** The model guard: while the flag is off, a VOD route is blocked at every entry point (open, back, preference toggle). */
+internal fun vodRouteBlocked(route: Route, vodEnabled: Boolean): Boolean = !vodEnabled && isVodRoute(route)
+/** Startup resolution: a stored "VOD" start falls back to Live TV while the flag is off (stored value untouched). */
+internal fun startSectionFor(startSection: String, vodEnabled: Boolean): Section = when (startSection) {
+    "Live TV" -> Section.LIVE
+    "VOD" -> if (vodEnabled) Section.VOD else Section.LIVE
+    else -> Section.SEARCH
+}
 internal fun streamLinksFresh(loadedAtMs:Long?,nowMs:Long,ttlMs:Long=300_000L)=loadedAtMs!=null && loadedAtMs>=0 && nowMs>=loadedAtMs && nowMs-loadedAtMs<=ttlMs
 sealed interface Route {
     data class Browse(val section: Section) : Route
@@ -40,11 +53,8 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     val addonDraft:String get()=addonDraftValue
     private var fixtureAddons:List<Addon>?=null
     var repository by state(Repository(addons, stalkerCatalogCache = store.stalkerCatalogCache())); private set
-    private val initialSection = when (preferences.startSection) {
-        "Live TV" -> Section.LIVE
-        "VOD" -> Section.VOD
-        else -> Section.SEARCH
-    }
+    private val initialSection = startSectionFor(preferences.startSection, preferences.vodEnabled)
+    val sections: List<Section> get() = visibleSections(preferences.vodEnabled)
     var route by state<Route>(Route.Browse(initialSection)); private set
     var section by state(initialSection); private set
     var busy by state(false); private set
@@ -109,11 +119,13 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     }
     /** The VOD section is the default profile's video club; with no profile it lands on the same profiles screen Live TV uses. */
     private fun enterVod() {
+        if (!preferences.vodEnabled) return
         val profile = defaultProfile
         if (profile == null) route = Route.Browse(Section.VOD)
         else route = Route.Vod(profile)
     }
     fun top(section: Section) {
+        if (section == Section.VOD && !preferences.vodEnabled) return
         val root=history.isEmpty() && when(section) {
             Section.SEARCH -> route==Route.Browse(Section.SEARCH)
             Section.LIVE -> route is Route.Channels || (route==Route.Browse(Section.LIVE) && defaultProfile==null)
@@ -133,6 +145,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     }
     fun open(next: Route) {
         val target=if(next is Route.Sources && next.title.type=="series")Route.Detail(next.title,next.episode) else next
+        if (vodRouteBlocked(target, preferences.vodEnabled)) return
         if(target is Route.Detail && target.title.type=="series" && (route as? Route.Detail)?.title?.key==target.title.key) {
             target.episode?.let(::selectEpisode)
             return
@@ -150,6 +163,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         while(history.isNotEmpty()) {
             val previous=history.removeAt(history.lastIndex)
             if(previous.route==route && previous.section==section)continue
+            if(vodRouteBlocked(previous.route, preferences.vodEnabled))continue
             route=previous.route;section=previous.section;load();return true
         }
         if (route == Route.Browse(Section.SEARCH) && searchText.isNotEmpty()) { search(""); return true }
@@ -459,7 +473,15 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         providerDraft = value
     }
     fun discardProviderDraft() { providerDraft = null; back() }
-    fun updatePreferences(value: Preferences) { preferences = Preferences.decode(value.json()); store.preferences(preferences) }
+    fun updatePreferences(value: Preferences) {
+        preferences = Preferences.decode(value.json()); store.preferences(preferences)
+        if (!preferences.vodEnabled) {
+            history.removeAll { isVodRoute(it.route) }
+            if (isVodRoute(route) || section == Section.VOD) {
+                section = Section.LIVE; history.clear(); route = Route.Browse(Section.LIVE); enterLive(); load()
+            }
+        }
+    }
     fun toggleFavorite(provider: Provider, channel: Channel) {
         val key = favoriteKey(provider.id, channel)
         favorites = if (key in favorites) favorites - key else favorites + key
