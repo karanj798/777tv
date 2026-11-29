@@ -27,6 +27,8 @@ class StalkerSessionTest {
         var alwaysAuthorizationFailed = false
         /** Data calls answer with the portal's denial shape, bare text like the dead-token one. */
         var accessDenied = false
+        /** The dead-token body arrives BOM-prefixed and newline-padded, as a transport might deliver it. */
+        var padDeadText = false
         /** Detail calls always return the same first page, as a portal that ignores the page parameter does. */
         var ignoreDetailPaging = false
         /** Detail calls fabricate a new full page forever, with no reported total. */
@@ -51,7 +53,7 @@ class StalkerSessionTest {
             // returns an HTTP 200 body: the portal's dead-token and denial
             // answers are bare text, not JSON envelopes.
             if (accessDenied) return "Access denied."
-            if (alwaysAuthorizationFailed || tokenKilled) return "Authorization failed."
+            if (alwaysAuthorizationFailed || tokenKilled) return if (padDeadText) "\uFEFFAuthorization failed.\n" else "Authorization failed."
             if (expireNext > 0) { expireNext--; throw HttpFailure(401) }
             val body = when (action) {
                 "get_profile" -> """{"id":42,"status":0}"""
@@ -206,6 +208,17 @@ class StalkerSessionTest {
         assertTrue(delays.any { it >= StalkerClient.REAUTH_DELAY_MS })
         // The healed session is reused, not re-authenticated per call.
         client.vodCategories(p)
+        assertEquals(2, portal.handshakes)
+    }
+
+    @Test fun `a bom prefixed padded dead token body still heals`() = runBlocking {
+        val portal = FakePortal()
+        portal.padDeadText = true
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.tokenKilled = true
+        assertEquals(2, client.vodList(p, "3", "*", 1).movies.size)
         assertEquals(2, portal.handshakes)
     }
 
