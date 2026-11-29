@@ -205,7 +205,10 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         } else breadcrumb
         view.add(a.row().apply {
             addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(status, LinearLayout.LayoutParams(-2, -2).apply { marginStart = a.dp(12) })
+            addView(status, LinearLayout.LayoutParams(-2, -2).apply {
+                marginStart = a.dp(12)
+                marginEnd = a.dp(12)
+            })
             add(options, width = -2)
         })
         if (showProviderName) {
