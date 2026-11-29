@@ -27,7 +27,6 @@ internal class VodControls(
     private val watch: Watch,
     private val player: Player,
     private val seekSeconds: Int,
-    private val exit: () -> Unit,
     private val focusVideo: () -> Unit,
     private val tracks: (Int, (List<PlaybackTrack>) -> Unit) -> Unit,
     private val selectTrack: (Int, String) -> Unit,
@@ -379,7 +378,7 @@ internal class VodControls(
 
 /** Small monochrome vector controls; no bitmap assets or per-frame path allocation. */
 internal class ControlIcon(initial: Int, private val seconds: Int = 10, glyphColor: Int = WHITE) : Drawable() {
-    companion object { const val PLAY=0; const val PAUSE=1; const val REWIND=2; const val FORWARD=3; const val SETTINGS=4; const val CLOSE=5; const val TRACKS=6; const val SUBTITLES=7; const val AUDIO=8 }
+    companion object { const val PLAY=0; const val PAUSE=1; const val REWIND=2; const val FORWARD=3; const val SETTINGS=4; const val SUBTITLES=7; const val AUDIO=8 }
     var mode = initial
         set(value) { if (field != value) { field = value; invalidateSelf() } }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = glyphColor; strokeWidth = 2.2f; strokeCap = Paint.Cap.ROUND }
@@ -398,8 +397,6 @@ internal class ControlIcon(initial: Int, private val seconds: Int = 10, glyphCol
                 canvas.drawText(skipLabel,16f,20f,paint)
             }
             SETTINGS -> { paint.style=Paint.Style.STROKE;canvas.drawLine(5f,8f,27f,8f,paint);canvas.drawLine(5f,16f,27f,16f,paint);canvas.drawLine(5f,24f,27f,24f,paint);paint.style=Paint.Style.FILL;canvas.drawCircle(12f,8f,3f,paint);canvas.drawCircle(22f,16f,3f,paint);canvas.drawCircle(10f,24f,3f,paint) }
-            CLOSE -> { paint.style=Paint.Style.STROKE;canvas.drawLine(8f,8f,24f,24f,paint);canvas.drawLine(24f,8f,8f,24f,paint) }
-            TRACKS -> { paint.style=Paint.Style.STROKE;canvas.drawRoundRect(3f,5f,29f,27f,4f,4f,paint);canvas.drawLine(8f,13f,14f,13f,paint);canvas.drawLine(18f,13f,24f,13f,paint);canvas.drawLine(8f,20f,24f,20f,paint) }
             SUBTITLES -> { paint.style=Paint.Style.STROKE;canvas.drawRoundRect(3f,6f,29f,26f,4f,4f,paint);paint.style=Paint.Style.FILL;paint.textSize=12f;paint.typeface=Typeface.DEFAULT_BOLD;paint.textAlign=Paint.Align.CENTER;canvas.drawText("CC",16f,21f,paint) }
             AUDIO -> { paint.style=Paint.Style.FILL;path.reset();path.moveTo(5f,13f);path.lineTo(10f,13f);path.lineTo(17f,7f);path.lineTo(17f,25f);path.lineTo(10f,19f);path.lineTo(5f,19f);path.close();canvas.drawPath(path,paint);paint.style=Paint.Style.STROKE;canvas.drawArc(19f,11f,27f,21f,-50f,100f,false,paint);canvas.drawArc(21f,8f,30f,24f,-50f,100f,false,paint) }
         }

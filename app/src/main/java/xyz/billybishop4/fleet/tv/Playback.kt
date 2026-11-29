@@ -144,7 +144,7 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
             visibility=if(p.playbackState==Player.STATE_READY || p.playbackState==Player.STATE_ENDED)View.GONE else View.VISIBLE
         }.also { view.addView(it,FrameLayout.LayoutParams(-2,-2,Gravity.CENTER)) }
         if(!w.live) {
-            controls=VodControls(a,w,p,prefs.seekSeconds,exit,
+            controls=VodControls(a,w,p,prefs.seekSeconds,
                 focusVideo={ playerView?.requestFocus() },
                 tracks={ type,done -> if(mediaPlayer===p)done(exoTracks(p,type)) },
                 selectTrack={ type,id -> if(mediaPlayer===p)selectExoTrack(p,type,id) },
