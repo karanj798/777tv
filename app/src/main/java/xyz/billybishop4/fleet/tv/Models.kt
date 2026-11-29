@@ -59,6 +59,54 @@ data class VodMovie(val id: String, val name: String, val command: String, val p
 }
 /** One page of a portal VOD list; [pageSize] is the portal-reported page capacity, 0 when it does not report one. [totalItems] is -1 when the portal reports no usable total. */
 data class VodPage(val movies: List<VodMovie>, val totalItems: Int, val pageSize: Int)
+/**
+ * One locally stored VOD favorite: a snapshot of the title's list row,
+ * kept per provider because VOD rows are paged — an id alone could not
+ * render the favorites list without refetching the catalog. Favorites
+ * are local only (Karan's call, 2026-11-28): nothing here is ever sent
+ * to the portal. The snapshot carries every field the UI, playback and
+ * drill-down need, so a favorite behaves exactly like its browse row.
+ */
+data class VodFavorite(val providerId: String, val movie: VodMovie) {
+    fun json(): JSONObject = JSONObject().put("providerId", providerId).put("movie", encodeVodMovie(movie))
+    companion object {
+        /** Decodes one stored entry; null when it lacks a provider or anything playback needs (id, name, command), so corrupt entries are skipped, never fatal. */
+        fun decode(j: JSONObject): VodFavorite? {
+            val providerId = j.optString("providerId")
+            val movie = j.optJSONObject("movie")?.let { decodeVodMovie(it) }
+            return if (providerId.isBlank() || movie == null) null else VodFavorite(providerId, movie)
+        }
+    }
+}
+/** Encodes a VOD row for local storage; the nullable [VodMovie.hasFiles] is written as an explicit null so "unreported" survives the round-trip. */
+fun encodeVodMovie(movie: VodMovie): JSONObject = JSONObject().apply {
+    put("id", movie.id); put("name", movie.name); put("command", movie.command)
+    put("poster", movie.poster); put("year", movie.year); put("rating", movie.rating)
+    put("description", movie.description); put("duration", movie.duration); put("genres", movie.genres)
+    put("series", JSONArray(movie.series)); put("isSeries", movie.isSeries)
+    if (movie.hasFiles != null) put("hasFiles", movie.hasFiles) else put("hasFiles", JSONObject.NULL)
+}
+/** Decodes a stored VOD row; null when id, name or command is missing — such a row could never play. */
+fun decodeVodMovie(j: JSONObject): VodMovie? {
+    val id = j.optString("id"); val name = j.optString("name"); val command = j.optString("command")
+    if (id.isBlank() || name.isBlank() || command.isBlank()) return null
+    return VodMovie(
+        id = id, name = name, command = command,
+        poster = j.optString("poster"), year = j.optString("year"), rating = j.optString("rating"),
+        description = j.optString("description"), duration = j.optString("duration"), genres = j.optString("genres"),
+        series = j.optJSONArray("series")?.let { a -> (0 until a.length()).map { a.optInt(it) }.filter { it > 0 } } ?: emptyList(),
+        isSeries = j.optBoolean("isSeries"),
+        hasFiles = if (j.has("hasFiles") && !j.isNull("hasFiles")) j.optBoolean("hasFiles") else null,
+    )
+}
+/** Symmetric favorite toggle: a present (provider, movie) entry is removed, an absent one is appended as a snapshot. Other providers' entries never move. */
+fun toggleVodFavorite(list: List<VodFavorite>, providerId: String, movie: VodMovie): List<VodFavorite> =
+    if (list.any { it.providerId == providerId && it.movie.id == movie.id })
+        list.filterNot { it.providerId == providerId && it.movie.id == movie.id }
+    else list + VodFavorite(providerId, movie)
+/** One provider's favorited movies, in the order they were favorited. */
+fun vodFavoritesFor(list: List<VodFavorite>, providerId: String): List<VodMovie> =
+    list.filter { it.providerId == providerId }.map { it.movie }
 /** How selecting a VOD list row proceeds: play in place, pick an episode from the row's flat episode list first, or drill into seasons/episodes/files. */
 enum class VodRowFlow { PLAY, EPISODE_PICKER, DRILL }
 /** Which level of a series drill-down a VodDetailRow belongs to, from the portal's own row flags. */

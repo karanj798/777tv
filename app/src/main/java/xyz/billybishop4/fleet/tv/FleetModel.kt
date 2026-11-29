@@ -67,6 +67,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     var providerDraft by state<Provider?>(null); private set
     private var providerDraftIsNew = true
     var favorites by state(store.favorites()); private set
+    var vodFavorites by state(store.vodFavorites()); private set
     var hiddenCategories by state(store.hiddenCategories().filterKeys { id -> providers.any { it.id == id } }); private set
     var channelGroup by state("All channels")
     var channelQuery by state("")
@@ -464,6 +465,11 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         favorites = if (key in favorites) favorites - key else favorites + key
         store.favorites(favorites)
     }
+    /** Local VOD favorite toggle: applies the pure toggle and persists synchronously, like [toggleFavorite]. */
+    fun toggleVodFavorite(provider: Provider, movie: VodMovie) {
+        vodFavorites = toggleVodFavorite(vodFavorites, provider.id, movie)
+        store.vodFavorites(vodFavorites)
+    }
     fun setCategoryVisible(providerId: String, category: String, visible: Boolean) {
         if (providers.none { it.id == providerId }) return
         val hidden = hiddenCategories[providerId].orEmpty()
@@ -504,6 +510,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
             store.providers(providers.filter { it.id != id }); providers = providers.filter { it.id != id }
             if (preferences.defaultProfileId == id) updatePreferences(preferences.copy(defaultProfileId = providers.firstOrNull { it.kind == "stalker" }?.id.orEmpty()))
             favorites = favorites.filterNot { it.startsWith("$id/") }.toSet(); store.favorites(favorites)
+            vodFavorites = vodFavorites.filterNot { it.providerId == id }; store.vodFavorites(vodFavorites)
             hiddenCategories = hiddenCategories - id; store.hiddenCategories(hiddenCategories)
             if(providerDraft?.id==id)providerDraft=null
             if (channelProvider?.id == id) { channelProvider = null; channels = emptyList(); browsingProvider = "" }

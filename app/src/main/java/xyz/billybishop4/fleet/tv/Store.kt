@@ -38,6 +38,9 @@ class Store(context: Context) {
     fun clearHistory() { prefs.edit().remove("progress").apply();progressSource=null;progressEntries=emptyList(); readWarning = null }
     fun saved(): List<Title> = Decode.titles(array("saved"))
     fun saveTitles(titles: List<Title>) { prefs.edit().putString("saved", JSONArray(titles.take(500).map { it.json() }).toString()).apply() }
+    /** Local VOD favorites (snapshots, per provider), stored like [saved]: a JSON array whose entries decode one by one, skipping malformed rows. */
+    fun vodFavorites(): List<VodFavorite> = array("vod-favorites").objects().mapNotNull { VodFavorite.decode(it) }
+    fun vodFavorites(value: List<VodFavorite>) { prefs.edit().putString("vod-favorites", JSONArray(value.take(500).map { it.json() }).toString()).apply() }
     fun progress(): List<Progress> {
         val raw=prefs.getString("progress","[]")!!
         if(raw==progressSource)return progressEntries
