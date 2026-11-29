@@ -49,6 +49,7 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
     private var pausedPictureAnchor:Long?=null
     private var pausedPictureRefresh:Runnable?=null
     private var controls: VodControls? = null
+    private var liveControls: LiveControls? = null
     private var buffering: View? = null
     private var exoDecoder=""
     val snapshot: PlaybackSnapshot? get() = player?.let { exo ->
@@ -143,7 +144,7 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
             visibility=if(p.playbackState==Player.STATE_READY || p.playbackState==Player.STATE_ENDED)View.GONE else View.VISIBLE
         }.also { view.addView(it,FrameLayout.LayoutParams(-2,-2,Gravity.CENTER)) }
         if(!w.live) {
-            controls=VodControls(a,w,p,prefs.seekSeconds,exit,
+            controls=VodControls(a,w,p,prefs.seekSeconds,
                 focusVideo={ playerView?.requestFocus() },
                 tracks={ type,done -> if(mediaPlayer===p)done(exoTracks(p,type)) },
                 selectTrack={ type,id -> if(mediaPlayer===p)selectExoTrack(p,type,id) },
@@ -153,6 +154,11 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
                 view.addView(c.view,FrameLayout.LayoutParams(-1,-1))
                 playerView?.setOnClickListener { c.show() }
                 c.show()
+            }
+        } else {
+            liveControls=LiveControls(a,w,p,focusVideo={ playerView?.requestFocus() }).also { c ->
+                view.addView(c.view,FrameLayout.LayoutParams(-1,-1))
+                playerView?.setOnClickListener { c.show() }
             }
         }
         session=MediaSession.Builder(a,p).build()
@@ -198,7 +204,7 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
     }
     fun showPictureControls() {
         if(closed || player==null || pictureDialog?.isShowing==true)return
-        controls?.dismiss()
+        controls?.dismiss();liveControls?.dismiss()
         pictureDialog=showPictureControls(a,picture,::setPicture,actualPicture={picture},restoreAnchor=false) {
             pictureDialog=null
             if(!closed && fullscreen) {
@@ -294,6 +300,7 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
         if(!keepPictureControls) { pictureDialog?.dismiss();pictureDialog=null;pictureResult=null;pendingPictureFrame=false }
         progressJob?.cancel();progressJob=null
         controls?.close();controls=null
+        liveControls?.close();liveControls=null
         buffering=null
         val p=mediaPlayer;mediaPlayer=null;player=null;exoDecoder=""
         if(p!=null)playIntent=p.playWhenReady
@@ -329,14 +336,15 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
         if(!fullscreen)return false
         if(!original.live)return controls?.dispatchKey(event)?:false
         if(mediaPlayer==null)return false
-        if(event.keyCode in listOf(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,KeyEvent.KEYCODE_MEDIA_REWIND,KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD,KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD,KeyEvent.KEYCODE_MEDIA_NEXT,KeyEvent.KEYCODE_MEDIA_PREVIOUS,KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER))return true
         if(event.keyCode==KeyEvent.KEYCODE_MENU) {
             if(event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0)showPictureControls()
             return true
         }
+        liveControls?.let { return it.dispatchKey(event) }
+        if(event.keyCode in listOf(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,KeyEvent.KEYCODE_MEDIA_REWIND,KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD,KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD,KeyEvent.KEYCODE_MEDIA_NEXT,KeyEvent.KEYCODE_MEDIA_PREVIOUS,KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER))return true
         return false
     }
-    fun dismissControls():Boolean = controls?.dismiss()==true
+    fun dismissControls():Boolean = controls?.dismiss()==true || liveControls?.dismiss()==true
 }
 
 private fun exoTracks(p:Player,type:Int):List<PlaybackTrack> {
