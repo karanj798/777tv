@@ -222,8 +222,23 @@ class StalkerClient(
             if (token.isNotEmpty()) headers["Authorization"] = "Bearer $token"
             val raw = try { http.text(query(endpoint, mapOf("type" to type, "action" to action, "JsHttpRequest" to "1-xml") + args), timeout = 15000, headers = headers) }
                 catch (e: HttpFailure) { if (e.status in listOf(401, 403)) throw ExpiredPortal(); throw e }
-            val json = try { JSONObject(raw.removePrefix("\uFEFF")) } catch (_: JSONException) {
+            val body = raw.removePrefix("\uFEFF")
+            val json = try { JSONObject(body) } catch (_: JSONException) {
                 if (action == "handshake") throw WrongEndpoint()
+                // A portal answers a data call whose token it no longer
+                // accepts with HTTP 200 and the bare text "Authorization
+                // failed." instead of JSON (the portal's own client,
+                // xpcom.common.js, compares the raw response text and
+                // re-authenticates). Classify it as expiry so the session
+                // is dropped and re-authenticated once; without this the
+                // dead token stays cached and every data call keeps
+                // failing. "Access denied." is the client's cut-off case,
+                // a denial re-authentication cannot fix, so it surfaces
+                // as a message instead.
+                when (body.trim()) {
+                    "Authorization failed." -> throw ExpiredPortal()
+                    "Access denied." -> throw UserMessage("The portal denied access for this account or device. Check the registered MAC and optional device credentials.")
+                }
                 throw UserMessage("The portal returned an invalid response. Check the portal address.")
             }
             if (!json.has("js")) {

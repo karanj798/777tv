@@ -21,6 +21,14 @@ class StalkerSessionTest {
         var handshakeAttempts = 0
         var expireNext = 0
         var rateLimitHandshake = false
+        /** Once set, post-handshake calls answer with the portal's real dead-token shape — HTTP 200, bare text — until the next handshake mints a fresh token (another client with the same MAC handshaking is what kills it). */
+        var tokenKilled = false
+        /** Post-handshake calls always answer with the dead-token shape, even after a re-authentication. */
+        var alwaysAuthorizationFailed = false
+        /** Data calls answer with the portal's denial shape, bare text like the dead-token one. */
+        var accessDenied = false
+        /** The dead-token body arrives BOM-prefixed and newline-padded, as a transport might deliver it. */
+        var padDeadText = false
         /** Detail calls always return the same first page, as a portal that ignores the page parameter does. */
         var ignoreDetailPaging = false
         /** Detail calls fabricate a new full page forever, with no reported total. */
@@ -38,8 +46,14 @@ class StalkerSessionTest {
                 handshakeAttempts++
                 if (rateLimitHandshake) throw HttpFailure(429)
                 handshakes++
+                tokenKilled = false
                 return """{"js":{"token":"token-$handshakes"}}"""
             }
+            // The fake returns the body verbatim, as the real transport
+            // returns an HTTP 200 body: the portal's dead-token and denial
+            // answers are bare text, not JSON envelopes.
+            if (accessDenied) return "Access denied."
+            if (alwaysAuthorizationFailed || tokenKilled) return if (padDeadText) "\uFEFFAuthorization failed.\n" else "Authorization failed."
             if (expireNext > 0) { expireNext--; throw HttpFailure(401) }
             val body = when (action) {
                 "get_profile" -> """{"id":42,"status":0}"""
@@ -177,6 +191,55 @@ class StalkerSessionTest {
         val rows = client.vodSeriesDetail(provider(), "3", "*", "41")
         assertEquals(StalkerClient.MAX_DETAIL_PAGES, rows.size)
         assertEquals(StalkerClient.MAX_DETAIL_PAGES, portal.queries.count { it["action"] == "get_ordered_list" })
+    }
+
+    @Test fun `a token killed mid session heals on the next data call`() = runBlocking {
+        val portal = FakePortal()
+        val (client, delays) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        assertEquals(1, portal.handshakes)
+        // Another client with the same MAC (e.g. StbEmu) handshakes and the
+        // portal invalidates this session's token: data calls now answer
+        // with the bare "Authorization failed." text, not JSON.
+        portal.tokenKilled = true
+        assertEquals(2, client.vodList(p, "3", "*", 1).movies.size)
+        assertEquals(2, portal.handshakes)
+        assertTrue(delays.any { it >= StalkerClient.REAUTH_DELAY_MS })
+        // The healed session is reused, not re-authenticated per call.
+        client.vodCategories(p)
+        assertEquals(2, portal.handshakes)
+    }
+
+    @Test fun `a bom prefixed padded dead token body still heals`() = runBlocking {
+        val portal = FakePortal()
+        portal.padDeadText = true
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.tokenKilled = true
+        assertEquals(2, client.vodList(p, "3", "*", 1).movies.size)
+        assertEquals(2, portal.handshakes)
+    }
+
+    @Test fun `persistent authorization failed text stops after two handshakes`() = runBlocking {
+        val portal = FakePortal()
+        portal.alwaysAuthorizationFailed = true
+        val (client, _) = client(portal)
+        try { client.vodList(provider(), "3", "*", 1); fail("Dead-token portal accepted") } catch (_: UserMessage) { }
+        assertEquals(2, portal.handshakes)
+    }
+
+    @Test fun `access denied text is a denial not an expiry`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.accessDenied = true
+        try { client.vodCategories(p); fail("Denied portal accepted") }
+        catch (e: UserMessage) { assertTrue(e.message.orEmpty().contains("denied access")) }
+        // A denial is not an expiry: no re-authentication was attempted.
+        assertEquals(1, portal.handshakes)
     }
 
     @Test fun `vod watch sends the chosen episode to create link`() = runBlocking {
