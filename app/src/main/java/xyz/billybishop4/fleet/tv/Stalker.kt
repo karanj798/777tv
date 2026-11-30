@@ -79,6 +79,48 @@ internal fun discoveryAddresses(entered: String, resolved: String?): List<Portal
 private class ExpiredPortal : java.io.IOException()
 private class WrongEndpoint : java.io.IOException()
 
+private const val PORTAL_DENIED_MESSAGE = "The portal denied access for this account or device. Check the registered MAC and optional device credentials."
+
+/** Verdict for a portal answer that is not a JSON envelope, from [classifyBareBody]. */
+private enum class BareBody { AUTH_FAILED, ACCESS_DENIED, EMPTY, HTML, OTHER }
+
+/**
+ * Normalizes a raw portal body for classification and parsing: BOM
+ * characters are dropped wherever they appear among the leading
+ * whitespace (a transport usually adds one leading BOM, but padding can
+ * precede it), and both ends are trimmed.
+ */
+private fun normalizePortalBody(raw: String): String =
+    raw.dropWhile { it == '\uFEFF' || it.isWhitespace() }
+        .trimEnd { it == '\uFEFF' || it.isWhitespace() }
+
+/**
+ * Anchored phrase match for the portal's bare-text signals: the whole
+ * body, compared case-insensitively, with one optional trailing period.
+ * [phrase] is the lower-case signal without its period
+ * ("authorization failed", "access denied").
+ */
+private fun isPortalPhrase(body: String, phrase: String): Boolean =
+    body.removeSuffix(".").equals(phrase, ignoreCase = true)
+
+/**
+ * Classifies a normalized portal body that may not be JSON. Only
+ * whole-body matches classify: the auth-failure / denial phrases (bare,
+ * or wrapped as a JSON string), an empty body, or an HTML page. Anything
+ * else is OTHER and keeps the generic handling — a substring search
+ * could mistake an arbitrary page that merely contains a phrase for a
+ * token signal and loop re-authentications.
+ */
+private fun classifyBareBody(normalized: String): BareBody {
+    if (normalized.isEmpty()) return BareBody.EMPTY
+    val unquoted = if (normalized.length >= 2 && normalized.first() == '"' && normalized.last() == '"')
+        normalizePortalBody(normalized.substring(1, normalized.lastIndex)) else normalized
+    if (isPortalPhrase(unquoted, "authorization failed")) return BareBody.AUTH_FAILED
+    if (isPortalPhrase(unquoted, "access denied")) return BareBody.ACCESS_DENIED
+    if (normalized.startsWith("<")) return BareBody.HTML
+    return BareBody.OTHER
+}
+
 /**
  * Portal operations share one authenticated session per provider, cached in
  * memory only: the token never reaches disk or a log, and it is dropped the
@@ -222,23 +264,35 @@ class StalkerClient(
             if (token.isNotEmpty()) headers["Authorization"] = "Bearer $token"
             val raw = try { http.text(query(endpoint, mapOf("type" to type, "action" to action, "JsHttpRequest" to "1-xml") + args), timeout = 15000, headers = headers) }
                 catch (e: HttpFailure) { if (e.status in listOf(401, 403)) throw ExpiredPortal(); throw e }
-            val body = raw.removePrefix("\uFEFF")
+            val body = normalizePortalBody(raw)
+            // Classify bare-text answers before JSON parsing (the
+            // handshake keeps its endpoint-discovery semantics instead).
+            // A portal answers a data call whose token it no longer
+            // accepts with HTTP 200 and the bare text "Authorization
+            // failed." instead of JSON (the portal's own client,
+            // xpcom.common.js, compares the raw response text and
+            // re-authenticates). Classify it as expiry so the session is
+            // dropped and re-authenticated once; without this the dead
+            // token stays cached and every data call keeps failing.
+            // "Access denied." is the client's cut-off case, a denial
+            // re-authentication cannot fix, so it surfaces as a message
+            // instead. The comparison is tolerant of the byte shape
+            // (case, trailing period, JSON-string quoting, BOM
+            // placement) but stays anchored to the whole body: the
+            // byte-exact match shipped 2026-11-28 let near-variants fall
+            // through to the generic invalid-response message with the
+            // dead token still cached.
+            if (action != "handshake") {
+                when (classifyBareBody(body)) {
+                    BareBody.AUTH_FAILED -> throw ExpiredPortal()
+                    BareBody.ACCESS_DENIED -> throw UserMessage(PORTAL_DENIED_MESSAGE)
+                    BareBody.EMPTY -> throw ExpiredPortal()
+                    BareBody.HTML -> throw UserMessage("The portal returned a web page instead of API data. Check the portal address.")
+                    BareBody.OTHER -> Unit
+                }
+            }
             val json = try { JSONObject(body) } catch (_: JSONException) {
                 if (action == "handshake") throw WrongEndpoint()
-                // A portal answers a data call whose token it no longer
-                // accepts with HTTP 200 and the bare text "Authorization
-                // failed." instead of JSON (the portal's own client,
-                // xpcom.common.js, compares the raw response text and
-                // re-authenticates). Classify it as expiry so the session
-                // is dropped and re-authenticated once; without this the
-                // dead token stays cached and every data call keeps
-                // failing. "Access denied." is the client's cut-off case,
-                // a denial re-authentication cannot fix, so it surfaces
-                // as a message instead.
-                when (body.trim()) {
-                    "Authorization failed." -> throw ExpiredPortal()
-                    "Access denied." -> throw UserMessage("The portal denied access for this account or device. Check the registered MAC and optional device credentials.")
-                }
                 throw UserMessage("The portal returned an invalid response. Check the portal address.")
             }
             if (!json.has("js")) {
@@ -246,7 +300,13 @@ class StalkerClient(
                 throw UserMessage("The portal returned an invalid response.")
             }
             val result = json.opt("js")
-            if (result == null || result == JSONObject.NULL || result == false || result == "Authorization failed.") throw ExpiredPortal()
+            if (result == null || result == JSONObject.NULL || result == false) throw ExpiredPortal()
+            if (result is String) {
+                // The envelope form of the same bare-text signals, with
+                // the same tolerant comparison.
+                if (isPortalPhrase(normalizePortalBody(result), "authorization failed")) throw ExpiredPortal()
+                if (isPortalPhrase(normalizePortalBody(result), "access denied")) throw UserMessage(PORTAL_DENIED_MESSAGE)
+            }
             return result
         }
         suspend fun authenticate() {

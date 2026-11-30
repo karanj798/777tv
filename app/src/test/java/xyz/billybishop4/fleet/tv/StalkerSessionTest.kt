@@ -29,6 +29,9 @@ class StalkerSessionTest {
         var accessDenied = false
         /** The dead-token body arrives BOM-prefixed and newline-padded, as a transport might deliver it. */
         var padDeadText = false
+        /** When set, data calls return this body verbatim (bare text, an envelope, HTML, empty — whatever the test needs). With [forcedBodyUntilReauth] the next handshake clears it, simulating a dead token that a re-authentication fixes. */
+        var forcedBody: String? = null
+        var forcedBodyUntilReauth = false
         /** Detail calls always return the same first page, as a portal that ignores the page parameter does. */
         var ignoreDetailPaging = false
         /** Detail calls fabricate a new full page forever, with no reported total. */
@@ -47,8 +50,10 @@ class StalkerSessionTest {
                 if (rateLimitHandshake) throw HttpFailure(429)
                 handshakes++
                 tokenKilled = false
+                if (forcedBodyUntilReauth) forcedBody = null
                 return """{"js":{"token":"token-$handshakes"}}"""
             }
+            forcedBody?.let { return it }
             // The fake returns the body verbatim, as the real transport
             // returns an HTTP 200 body: the portal's dead-token and denial
             // answers are bare text, not JSON envelopes.
@@ -239,6 +244,108 @@ class StalkerSessionTest {
         try { client.vodCategories(p); fail("Denied portal accepted") }
         catch (e: UserMessage) { assertTrue(e.message.orEmpty().contains("denied access")) }
         // A denial is not an expiry: no re-authentication was attempted.
+        assertEquals(1, portal.handshakes)
+    }
+
+    @Test fun `authorization failed variants all heal with one reauth`() = runBlocking {
+        // The 2026-11-28 fix matched only the byte-exact canonical body;
+        // each of these near-variants fell through to the generic
+        // invalid-response message with the dead token still cached.
+        val variants = listOf(
+            "Authorization failed",            // no trailing period
+            "AUTHORIZATION FAILED.",           // all caps
+            "aUtHoRiZaTiOn FaIlEd.",           // mixed case
+            "  \uFEFFAuthorization failed.",   // BOM after leading spaces
+            "\"Authorization failed.\"",       // quoted JSON-string form
+        )
+        for (body in variants) {
+            val portal = FakePortal()
+            val (client, _) = client(portal)
+            val p = provider()
+            assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+            assertEquals(1, portal.handshakes)
+            portal.forcedBody = body
+            portal.forcedBodyUntilReauth = true
+            assertEquals(2, client.vodList(p, "3", "*", 1).movies.size)
+            assertEquals("variant: $body", 2, portal.handshakes)
+        }
+    }
+
+    @Test fun `access denied variants are denials not expiries`() = runBlocking {
+        val variants = listOf("Access denied", "ACCESS DENIED.", "\"Access denied.\"")
+        for (body in variants) {
+            val portal = FakePortal()
+            val (client, _) = client(portal)
+            val p = provider()
+            assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+            portal.forcedBody = body
+            try { client.vodCategories(p); fail("Denied portal accepted: $body") }
+            catch (e: UserMessage) { assertTrue(e.message.orEmpty().contains("denied access")) }
+            // A denial is not an expiry: no re-authentication was attempted.
+            assertEquals("variant: $body", 1, portal.handshakes)
+        }
+    }
+
+    @Test fun `an empty data reply heals with one reauth`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.forcedBody = "  \n "
+        portal.forcedBodyUntilReauth = true
+        assertEquals(2, client.vodList(p, "3", "*", 1).movies.size)
+        assertEquals(2, portal.handshakes)
+    }
+
+    @Test fun `a persistently empty data reply stops after two handshakes`() = runBlocking {
+        val portal = FakePortal()
+        portal.forcedBody = ""
+        val (client, _) = client(portal)
+        try { client.vodList(provider(), "3", "*", 1); fail("Empty-reply portal accepted") } catch (_: UserMessage) { }
+        assertEquals(2, portal.handshakes)
+    }
+
+    @Test fun `an html data reply gets its own message and no reauth`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.forcedBody = "<!DOCTYPE html><html><body>Sign in</body></html>"
+        try { client.vodCategories(p); fail("HTML portal accepted") }
+        catch (e: UserMessage) { assertTrue(e.message.orEmpty().contains("web page instead of API data")) }
+        assertEquals(1, portal.handshakes)
+    }
+
+    @Test fun `envelope authorization failed without a period heals`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.forcedBody = """{"js":"Authorization failed"}"""
+        portal.forcedBodyUntilReauth = true
+        assertEquals(2, client.vodList(p, "3", "*", 1).movies.size)
+        assertEquals(2, portal.handshakes)
+    }
+
+    @Test fun `envelope access denied is a denial not an expiry`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.forcedBody = """{"js":"ACCESS DENIED."}"""
+        try { client.vodCategories(p); fail("Denied portal accepted") }
+        catch (e: UserMessage) { assertTrue(e.message.orEmpty().contains("denied access")) }
+        assertEquals(1, portal.handshakes)
+    }
+
+    @Test fun `unrelated non json text keeps the generic message and no reauth`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.forcedBody = "Service temporarily unavailable, please stand by"
+        try { client.vodCategories(p); fail("Junk portal accepted") }
+        catch (e: UserMessage) { assertTrue(e.message.orEmpty().contains("invalid response")) }
         assertEquals(1, portal.handshakes)
     }
 
