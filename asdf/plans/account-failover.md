@@ -648,3 +648,49 @@ failed." answer, and a `steal(mac)` helper plays the other client):
   primary's second handshake is now its fallback establishment.
 - Full suite stays at the environmental baseline (46 failures,
   set-identical).
+
+### Amendment 2 outcome
+
+SHIPPED 2026-11-29. Branch feature/yield-on-token-theft: 96e993c
+(this amendment), 1ab346a (implementation + tests), 42bad64
+(code-review fixes); fast-forwarded to main and pushed.
+
+- As built: `StalkerClient.session()` takes `deferReauth`; on the
+  first `ExpiredPortal` it evicts the session and throws the new
+  internal `PortalTokenDiedException` (no message, no data) with the
+  re-auth unspent and the re-auth pause skipped. The session-based
+  client operations thread the flag through; `probe()` never defers.
+  `Repository.stalkerOp` defers only the first attempt and only when
+  the failover order has a sibling; the deferred token death is
+  stamped like the other auth signals and selection begins. The
+  fallback re-runs the incumbent deferred after every sibling fails —
+  its fresh establishment is the deferred re-auth (exactly one extra
+  handshake) — and a renewed token death converts to
+  `PortalAuthFailedException`. Review fixes: the yield flag is set
+  only by the first attempt; a sibling's 429 after a yield is pinned
+  to abort the pass with the fallback unspent; a steal()-based
+  flag-off test was added.
+- Reviews: @code-reviewer APPROVE (three Low findings, all fixed in
+  42bad64), @security-reviewer PASS (deferral is fail-closed on the
+  auth-class classification only; throttle and 429 invariants
+  verified intact; the new exception carries nothing).
+- Tests: full pure-JVM suite 276 run / 46 failures — the failure set
+  is byte-identical to the environmental baseline (MockWebServer /
+  JVM-TCP). StalkerAccountFailoverTest is 29/29: the switch-first
+  test pins the victim at 1 handshake before the switch; the StbEmu
+  theft tests (channels + liveWatch) pin the victim's handshake
+  count frozen across the theft; the fallback-heals test pins
+  victim 2 / siblings 1 each, no switch event, stamp cleared by the
+  heal; single-account and flag-off constructions heal in place.
+- APK: manual pipeline from merged main, only classes3.dex replaced
+  (722 → 723 defined classes; the one addition is
+  PortalTokenDiedException; no class lost). ~/workspace/777tv-0.14.1-dev.apk,
+  6,469,288 bytes, SHA-256 b67a372c…, verify-apk.sh: APK GATE: PASS,
+  same persistent cert — installs over the top. dev3 release asset
+  replaced (size verified via gh) and notes appended.
+- Change label: fix: yield to a sibling account on token theft
+  instead of stealing the token back.
+- TV check is Karan's: play a channel in 777tv, then log in via
+  StbEmu on the SAME account — 777tv should now hop to the second
+  account with the "Switched to account" notice and StbEmu should
+  keep playing (no more token tug-of-war).
