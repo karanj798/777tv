@@ -87,6 +87,45 @@ class BulkImportTest {
         assertEquals("other.example · FF", importAccountName("http://other.example/", "00:1A:79:00:00:FF", taken))
     }
 
+    @Test fun `importLine accepts a valid line and names it deterministically`() {
+        val taken = mutableSetOf<String>()
+        val outcome = importLine(ImportedAccountDraft(1, "http://portal.example:8080/c/", "00:1A:79:00:00:01"), emptyList(), taken, "n1")
+        val accepted = outcome as ImportLineOutcome.Accepted
+        assertEquals("portal.example · 01", accepted.provider.name)
+        assertEquals("00:1A:79:00:00:01", accepted.provider.mac)
+    }
+
+    @Test fun `importLine rejects a duplicate naming the existing profile`() {
+        val existing = Provider("a", "Living room", "http://portal.example:8080/c/", mac = "00:1A:79:00:00:01")
+        val outcome = importLine(ImportedAccountDraft(7, "https://portal.example/", "001A79000001"), listOf(existing), mutableSetOf(), "n1")
+        val rejected = outcome as ImportLineOutcome.Rejected
+        assertTrue(rejected.problem.startsWith("Line 7:"))
+        assertTrue(rejected.problem.contains("Living room"))
+    }
+
+    @Test fun `importLine never throws on a hostile line`() {
+        // A malformed-escape URL and other validation failures must come
+        // back as rejections, so one bad line can never abort the import.
+        val hostile = importLine(ImportedAccountDraft(3, "http://portal.example/%zz", "00:1A:79:00:00:01"), emptyList(), mutableSetOf(), "n1")
+        assertTrue(hostile is ImportLineOutcome.Rejected)
+        assertTrue((hostile as ImportLineOutcome.Rejected).problem.startsWith("Line 3:"))
+        val badMac = importLine(ImportedAccountDraft(4, "http://portal.example/", "00:1A:79:00:00"), emptyList(), mutableSetOf(), "n2")
+        assertTrue(badMac is ImportLineOutcome.Rejected)
+    }
+
+    @Test fun `a rejected line does not burn an import name suffix`() {
+        val existing = Provider("a", "Existing", "http://portal.example/", mac = "00:1A:79:00:00:01")
+        val taken = mutableSetOf("Existing")
+        // Line 1 duplicates the existing profile and is rejected…
+        val first = importLine(ImportedAccountDraft(1, "http://portal.example/", "00:1A:79:00:00:01"), listOf(existing), taken, "n1")
+        assertTrue(first is ImportLineOutcome.Rejected)
+        // …so line 2 — a different account on the same host whose MAC
+        // shares the last octet — takes the plain base name rather than
+        // a spurious " (2)" for a name nobody holds.
+        val second = importLine(ImportedAccountDraft(2, "http://portal.example/", "00:1A:79:11:11:01"), listOf(existing), taken, "n2")
+        assertEquals("portal.example · 01", (second as ImportLineOutcome.Accepted).provider.name)
+    }
+
     @Test fun `a mixed paste yields every valid draft and every problem`() {
         val parsed = parseAccountImport(
             """

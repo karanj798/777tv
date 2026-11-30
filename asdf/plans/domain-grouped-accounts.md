@@ -13,11 +13,14 @@ local favorites persist for that provider (domain)."*
 Karan's correction, same day, which supersedes any registrable-domain
 reading: **"No subdomains should not be aggregated."** The group key is the
 portal URL's **hostname exactly as entered (lowercased)** — what he calls
-the "domain". Subdomains are never merged: `z.zkat.me` ≠ `tv.zkat.me`.
+the "domain". Subdomains are never merged: `z.example` ≠ `tv.example`.
 Scheme, port and path are ignored by the key, so
-`http://z.zkat.me:8080/c/` and `https://z.zkat.me/` are ONE group (today's
+`http://z.example:8080/c/` and `https://z.example/` are ONE group (today's
 `scheme://host:port` key splits them — that FQDN behavior is what is being
-replaced).
+replaced). One notation variant collapses by design: a trailing-dot FQDN
+(`z.example.`) is the same host in DNS, so it keys as `z.example` —
+spelling variants of one hostname group together; different hostnames
+never do.
 
 ## The three changes
 
@@ -52,7 +55,11 @@ A pure parser (`BulkImport.kt`) classifies each line's two tokens (the
 MAC-shaped token is the MAC), so order within a line does not matter.
 FleetModel.importAccounts runs every parsed entry through the existing
 `validatedPortal` and the duplicate guard — against existing profiles
-AND against earlier accepted lines of the same paste. All valid lines
+AND against earlier accepted lines of the same paste. Because the
+parser accepts bare-hex MACs while `validatedPortal` requires the
+colon form, the per-line step (`importLine`) canonicalizes a bare
+12-hex MAC to colon form before validation; validation itself is
+unchanged and remains the only gate. All valid lines
 import in one action (one providers write). Invalid or duplicate lines
 never block the valid ones; each is reported by line number with a plain
 reason in an on-screen report ("Imported 3 accounts." + one line per
@@ -60,7 +67,7 @@ problem). Import makes **no network calls** — no test-connection, no
 repository use.
 
 Auto-naming is deterministic: `<hostname> · <last MAC octet>`
-(e.g. `z.zkat.me · 56`); on a name collision (existing profile or
+(e.g. `z.example · 56`); on a name collision (existing profile or
 earlier import) a ` (2)`, ` (3)` suffix is appended. Imported profiles
 are ordinary stalker profiles with default device values. If no default
 profile is set afterwards, the first imported profile becomes the

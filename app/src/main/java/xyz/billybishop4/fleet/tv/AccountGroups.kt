@@ -10,8 +10,10 @@ import java.util.Locale
  * and an https entry for the same hostname are one group; subdomains
  * are NEVER aggregated (`z.example` and `tv.example` are different
  * groups, and neither groups with `example`). An IP-literal host keys
- * by the IP string itself. Null when the URL does not parse to a
- * host: such a profile is always a singleton group.
+ * by the IP string itself. A trailing-dot FQDN (`z.example.`) is the
+ * same host in DNS and collapses onto the undotted key. Null when
+ * the URL does not parse to a host: such a profile is always a
+ * singleton group.
  */
 fun portalGroupKey(url: String): String? {
     val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null

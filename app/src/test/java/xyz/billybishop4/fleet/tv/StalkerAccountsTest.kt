@@ -33,7 +33,7 @@ class StalkerAccountsTest {
         assertEquals("portal.example", portalGroupKey("http://portal.example:8080/c/"))
         assertEquals("portal.example", portalGroupKey("https://portal.example:8080/c/"))
         assertEquals("192.0.2.10", portalGroupKey("http://192.0.2.10:8080/c/"))
-        assertEquals("z.zkat.me", portalGroupKey("https://z.zkat.me/"))
+        assertEquals("z.example", portalGroupKey("https://z.example/"))
         assertNull(portalGroupKey("portal"))
         assertNull(portalGroupKey("not a url"))
     }

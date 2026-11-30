@@ -110,8 +110,8 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     var favorites by state(migratedFavorites()); private set
     var vodFavorites by state(migratedVodFavorites()); private set
     var hiddenCategories by state(migratedHiddenCategories()); private set
-    /** Group-scoped VOD hidden categories (hostname group key → normalized titles); see [legacyHiddenVodCategories] for the pre-migration store. */
-    var hiddenVodCategories by state(store.hiddenVodGroupCategories().filterKeys { key -> providers.any { providerGroupKey(it) == key } }); private set
+    /** Group-scoped VOD hidden categories (hostname group key → normalized titles); see [legacyHiddenVodCategories] for the pre-migration store. Kept unfiltered in memory: later visibility writes persist this map wholesale, and a group whose last profile was deleted must keep its hides for a re-add. */
+    var hiddenVodCategories by state(store.hiddenVodGroupCategories()); private set
     /** The legacy per-profile, id-valued VOD hidden map, kept only until each profile's first VOD load translates it into the group store ([migrateLegacyVodHidden]). */
     var legacyHiddenVodCategories by state(store.hiddenVodCategories()); private set
     var channelGroup by state("All channels")
@@ -158,7 +158,10 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         val stored = store.hiddenCategories()
         val migrated = DomainMigration.hiddenLiveCategories(stored, providers)
         if (migrated != stored) store.hiddenCategories(migrated)
-        return migrated.filterKeys { key -> providers.any { providerGroupKey(it) == key } }
+        // Returned unfiltered on purpose: this map is persisted
+        // wholesale by later visibility writes, and a group whose
+        // last profile was deleted keeps its hides for a re-add.
+        return migrated
     }
 
     init {
@@ -632,6 +635,9 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
      * legacy entry untouched — inert, but never lost.
      */
     fun migrateLegacyVodHidden(provider: Provider, categories: List<VodCategory>) {
+        // An empty catalog translates nothing; leave the legacy entry
+        // untouched so a later, non-empty load can still resolve it.
+        if (categories.isEmpty()) return
         val legacy = legacyHiddenVodCategories[provider.id].orEmpty()
         if (legacy.isEmpty()) return
         val titles = DomainMigration.legacyVodHiddenTitles(legacy, categories)
@@ -667,15 +673,10 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         val added = mutableListOf<Provider>()
         var universe = providers
         for (draft in parsed.drafts) {
-            val named = Provider(UUID.randomUUID().toString(), importAccountName(draft.url, draft.mac, takenNames), draft.url, mac = draft.mac)
-            try {
-                val provider = validateProvider(named)
-                duplicateAccount(universe, provider)?.let { existing ->
-                    throw UserMessage("This account already exists — \"${existing.name}\" uses the same server and MAC address.")
-                }
-                added += provider; universe = universe + provider
-            } catch (e: UserMessage) { problems += "Line ${draft.line}: ${e.message}" }
-              catch (e: IllegalArgumentException) { problems += "Line ${draft.line}: ${e.message}" }
+            when (val outcome = importLine(draft, universe, takenNames, UUID.randomUUID().toString())) {
+                is ImportLineOutcome.Accepted -> { added += outcome.provider; universe = universe + outcome.provider }
+                is ImportLineOutcome.Rejected -> problems += outcome.problem
+            }
         }
         if (added.isEmpty() && problems.isEmpty()) {
             importStatus = "Nothing to import — paste one account per line: a portal address and a MAC address."
