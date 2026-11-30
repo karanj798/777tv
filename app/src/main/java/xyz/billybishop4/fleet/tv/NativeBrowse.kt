@@ -51,8 +51,6 @@ internal fun addonRecovery(m:FleetModel,capabilities:BrowseAddonCapabilities,ava
     else -> null
 }
 
-internal data class ProfileRow(val provider:Provider,val current:Boolean)
-
 internal class ProfilesScreen(private val a:MainActivity):NativeScreen {
     private val m=a.model
     override val view=a.column()
@@ -63,14 +61,29 @@ internal class ProfilesScreen(private val a:MainActivity):NativeScreen {
     private val list=RecyclerView(a).apply { layoutManager=LinearLayoutManager(a);tune();tag="profiles" }
     private var restored:Parcelable?=null
     private val focusRestore=BrowseFocusRestore(a,view)
-    private val adapter=NativeAdapter<ProfileRow>({it.provider.id},
-        { _,_->ProfileCard(a,{p->m.open(if(p.kind=="stalker")Route.Channels(p) else Route.EditProvider(p))},::options) },
-        { v,row,_->(v as ProfileCard).bind(row) })
+    private val adapter=NativeAdapter<ProfileListRow>(
+        { row->when(row) {
+            is ProfileGroupHeader->"header:"+row.groupKey
+            is ProfileAccountRow->row.provider.id
+        } },
+        { _,type->if(type==1) a.text("",19f,bold=true).apply {
+            // Group headers are labels, not stops: never focusable,
+            // so D-pad traversal runs account to account across
+            // group boundaries without stranding focus on a header.
+            isFocusable=false;isFocusableInTouchMode=false;isClickable=false
+            layoutParams=RecyclerView.LayoutParams(-1,-2).apply { topMargin=a.dp(14);bottomMargin=a.dp(6) }
+            tag="profile-group-header"
+        } else ProfileCard(a,{p->m.open(if(p.kind=="stalker")Route.Channels(p) else Route.EditProvider(p))},::options) },
+        { v,row,_->when(row) {
+            is ProfileGroupHeader->(v as TextView).text=row.label
+            is ProfileAccountRow->(v as ProfileCard).bind(row)
+        } },
+        { row->if(row is ProfileGroupHeader)1 else 0 })
     init {
         view.add(a.row().apply {
             addView(a.text("IPTV profiles",25f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
             add(add,width=-2)
-        });view.gap(8);view.add(a.text("Your current profile opens with Live TV.",13f,MUTED));view.gap(18)
+        });view.gap(8);view.add(a.text("Grouped by portal. The active account is the one in use for each portal.",13f,MUTED));view.gap(18)
         view.add(empty);list.adapter=adapter;view.addView(list,LinearLayout.LayoutParams(-1,0,1f))
     }
     private fun options(p:Provider) {
@@ -85,7 +98,13 @@ internal class ProfilesScreen(private val a:MainActivity):NativeScreen {
         empty.visibility=if(m.providers.isEmpty() || broken)View.VISIBLE else View.GONE
         repair.visibility=if(broken)View.VISIBLE else View.GONE
         emptyText.text=if(broken)"Saved profiles could not be opened. Reset provider storage in Settings → Data & storage." else "Add a Stalker portal using its URL and registered MAC address."
-        adapter.submitList(m.providers.map { ProfileRow(it,it.id==m.currentProfile?.id) }) {
+        // The active marker reads the persisted per-group active
+        // map, which is only maintained while the failover flag is
+        // on; with it off, pass no records so no stale marker claims
+        // a managed active account (singleton groups still mark
+        // their sole account — see assembleProfileList).
+        val activeIds=if(m.preferences.accountFailover)m.store.activeByHost() else emptyMap()
+        adapter.submitList(assembleProfileList(m.providers,activeIds)) {
             restored?.let { list.layoutManager?.onRestoreInstanceState(it);restored=null }
         }
     }
@@ -93,15 +112,17 @@ internal class ProfilesScreen(private val a:MainActivity):NativeScreen {
         // Focus the card section entry would open: the current profile,
         // or the bootstrap (first stalker) profile before anything has
         // been opened — never a non-stalker "Setup required" card.
+        // Header views are interleaved in the list now, so children
+        // are matched with a safe cast, never a hard one.
         val preferred=resolveEntryProfile(m.providers,m.currentProfile?.id)?.id
-        (0 until list.childCount).map { list.getChildAt(it) as ProfileCard }.firstOrNull { it.profileId==preferred }?.primary
-            ?: (list.getChildAt(0) as? ProfileCard)?.primary
+        val cards=(0 until list.childCount).mapNotNull { list.getChildAt(it) as? ProfileCard }
+        cards.firstOrNull { it.profileId==preferred }?.primary ?: cards.firstOrNull()?.primary
     }
     override fun restoreFocus(tag:String,parentTag:String?):Boolean {
         if(!tag.startsWith("profile:") && !tag.startsWith("profile-options:"))return false
         val id=tag.substringAfter(':')
         return focusRestore.start {
-            val index=adapter.currentList.indexOfFirst { it.provider.id==id }
+            val index=adapter.currentList.indexOfFirst { (it as? ProfileAccountRow)?.provider?.id==id }
             if(index<0)focusTarget() else list.findTag(tag).also { if(it==null)list.scrollToPosition(index) }
         }
     }
@@ -127,10 +148,14 @@ private class ProfileCard(a:MainActivity,open:(Provider)->Unit,options:(Provider
         layoutParams=RecyclerView.LayoutParams(-1,a.dp(76)).apply { bottomMargin=a.dp(10) }
         addView(primary,LayoutParams(0,-1,1f));addView(more,LayoutParams(a.dp(48),a.dp(48)).apply { marginEnd=a.dp(8) })
     }
-    fun bind(row:ProfileRow) {
+    fun bind(row:ProfileAccountRow) {
         provider=row.provider;profileId=row.provider.id;name.text=row.provider.name
         primary.tag="profile:$profileId";primary.contentDescription=row.provider.name
-        subtitle.text=if(row.current)"Current profile" else if(row.provider.kind!="stalker")"Setup required" else ""
+        val parts=ArrayList<String>()
+        if(row.active)parts+="Active account"
+        if(row.setupRequired)parts+="Setup required"
+        row.macHint?.let { parts+=it }
+        subtitle.text=parts.joinToString(" · ")
         subtitle.visibility=if(subtitle.text.isEmpty())View.GONE else View.VISIBLE
         more.contentDescription="Options for "+row.provider.name;more.tag="profile-options:$profileId"
     }
