@@ -126,4 +126,15 @@ dev3 release asset replaced, notes line appended.
 
 ## Outcome
 
-_(filled in on ship)_
+Shipped 2026-11-29. Merge 1aaf47f (feature commits 4ec50a6 + review
+fixes 37d220b), pushed. Reviews: @code-reviewer APPROVE (square
+geometry verified from layout code; two minors — test KDoc wording
+and the uniform-padding pin — fixed in 37d220b; a third minor, the
+source-scan tests' vacuous pass when sources aren't found, matches
+the existing IconsTest style and was left), @security-reviewer PASS.
+Tests: full pure-JVM suite 266 run / 46 failures, failure set
+byte-identical to the environmental baseline; IconRasterizationTest
+5/5, IconsTest and IconsCenteringTest all pass. APK GATE: PASS;
+dev3 asset replaced. Change label: "fix: player icons rasterize at
+display resolution with anti-aliasing". On-device sharpness remains
+Karan's TV check, as the plan states.
