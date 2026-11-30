@@ -5,6 +5,20 @@ Status: approved by Karan 2026-11-29 ("Remove tivimate skin completely",
 [fix-player-icons-invisible.md](fix-player-icons-invisible.md) and is
 adopted here in full.
 
+Outcome (2026-11-29): SHIPPED. Merge 932b072 (feature commits
+1d9c6bf icons, 74566e3 removal, 54fb4eb plan wording, 8da800d review
+fixes). Reviews: @security-reviewer PASS, @code-reviewer APPROVE
+(four non-blocking findings; the dead poster hook, the IconDrawable
+sharing-invariant comment, and the strengthened legacy-decode test
+were addressed in 8da800d; the JVM icon tests' inability to exercise
+draw() itself is a known limit — IconsRenderTest covers it on device
+and Karan's TV check remains the behavioral gate). Tests: 195 run,
+46 failures byte-identical to the environmental baseline. APK
+6,448,808 bytes, SHA-256 6cbcf504…, APK GATE: PASS; dev3 release
+asset replaced and notes appended. Known limit: androidTest still
+cannot compile on this VM (androidx.test artifacts absent from the
+local mirror — pre-existing), so IconsRenderTest awaits a device run.
+
 ## Why
 
 The TiviMate skin is rejected on the owner's TV three times over:
