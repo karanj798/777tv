@@ -97,7 +97,9 @@ internal class SettingsScreen(private val a: MainActivity) : NativeScreen {
             }
             "Live TV settings" -> {
                 heading("IPTV")
-                page.add(a.action("Manage IPTV profiles") { m.manageProfiles() }); page.gap(16)
+                page.add(a.action("Manage IPTV profiles") { m.manageProfiles() }); page.gap(6)
+                toggle("Automatic account switching", { m.preferences.accountFailover }) { m.updatePreferences(m.preferences.copy(accountFailover = !m.preferences.accountFailover)) }
+                page.add(a.text("If an account on a server stops authorizing, another account on the same server takes over.", 13f, MUTED)); page.gap(16)
                 heading("Channel playback")
                 choice("Live buffering", listOf(3, 6, 10), { m.preferences.liveBufferSeconds }, { "$it seconds" }) { m.updatePreferences(m.preferences.copy(liveBufferSeconds = it)) }
                 choice("Automatic live reconnects", listOf(0, 1, 2, 3), { m.preferences.liveRetries }, { if (it == 0) "Off" else it.toString() }) { m.updatePreferences(m.preferences.copy(liveRetries = it)) }

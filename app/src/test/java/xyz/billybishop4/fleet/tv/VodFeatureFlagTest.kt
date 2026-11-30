@@ -73,6 +73,17 @@ class VodFeatureFlagTest {
         assertFalse(Preferences.decode(JSONObject()).vodEnabled)
     }
 
+    @Test fun `account failover defaults on and round trips false`() {
+        // Fresh install and pre-upgrade JSON (no accountFailover key) both default to on.
+        assertTrue(Preferences().accountFailover)
+        assertTrue(Preferences.decode(JSONObject()).accountFailover)
+        val off = Preferences.decode(Preferences(accountFailover = false).json())
+        assertFalse(off.accountFailover)
+        assertEquals(Preferences(accountFailover = false), off)
+        assertFalse(Preferences(accountFailover = false).json().getBoolean("accountFailover"))
+        assertTrue(Preferences(accountFailover = true).json().getBoolean("accountFailover"))
+    }
+
     @Test fun `vod routes are blocked while off and open while on`() {
         val provider = Provider("p", "Fixture Portal", "http://portal.example/stalker_portal/c/", mac = "00:1A:79:00:00:01")
         val vodRoutes = listOf(Route.Vod(provider), Route.Browse(Section.VOD))

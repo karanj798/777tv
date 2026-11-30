@@ -1,0 +1,362 @@
+# Feature: multi-account failover + load balancing per host
+
+Status: specified (locked design, feasibility-reviewed with Karan);
+ready to implement. No live portal calls (standing boundary); no new
+portal behavior is invented — the failover triggers are the auth signals
+the tolerant classification shipped at fb5ec11 already produces.
+
+Confirmed decisions folded in after Karan's review (these supersede any
+conflicting defaults below): 12-hour auth-failure cooldown; the usage
+metric is "successful established answers"; the feature is gated by a
+default-ON Settings toggle with visible account switches; Stalker
+portal only; an explicit profile pick serves that profile regardless of
+rank and counts as usage; failover/rotation NEVER cross hosts, even for
+the same MAC; duplicate host+MAC profiles are rejected at save time.
+The ship gate is the FakePortal test suite — Karan's second real
+account on the host is for a later TV check, not a build dependency.
+
+## Karan's feature, verbatim
+
+> "Auto switch profile if there are multiple accounts to a host. For
+> example if user configures multiple account for the same server, we
+> should have ability to do load balancing. If current account faces
+> authorization error we must switch to another possible account."
+
+Confirmed constraint: "mid stream outages should not [trigger] this
+failover."
+
+Selection-policy update (supersedes plain round-robin):
+
+> "selection of the account should be based on how frequently its used,
+> we should avoid using most frequently accessed account."
+
+## Design
+
+### Host groups
+
+A profile is a `Provider` (portal URL + MAC + optional login). Profiles
+group by server host: the group key is `portalHostKey(url)` — the
+lowercase host plus the effective port (explicit port, else 443 for
+https / 80 for http) parsed from the stored profile URL. Two entries for
+the same server group together even if one was typed as a bare domain
+and the other as a fuller path (same scheme/host/port, different path).
+An http and an https entry for the same host are different keys under
+the host+port rule. A URL that does not parse to a host yields no key:
+that profile is always a singleton group. Only `kind == "stalker"`
+profiles group. A group of 1 behaves exactly as today.
+
+### Selection policy: least-frequently-used (LFU)
+
+Per-profile usage stats are persisted in Store (key `account-usage`, a
+JSON object mapping providerId → {"count": n, "lastUsed": epochMs}),
+following the hidden-categories JSON-map pattern.
+
+**Metric (confirmed: "successful established answers"):** an account's
+counter increments when it establishes and successfully answers — once
+per user operation, credited at the exact point the serving account's
+portal answer succeeds, inside the Repository fetch workers (not the
+wrapper). A `channels()` answered purely from the account's own disk
+catalog cache does NOT count (nothing was established), and neither do
+Repository in-memory cache hits for VOD/guide. `liveWatch` counts its
+create_link answer (its internal catalog re-resolve is part of the
+same establishment and does not count separately). Failed attempts
+never increment — neither the account that failed during a failover
+pass nor an operation that fails on every sibling. `probe()` is a
+per-account diagnostic, is not wrapped, and never counts.
+
+**Cooldown (confirmed, 12 hours):** each profile's persisted record
+also carries `lastFailureMs`, written whenever an account throws a
+denial or an exhausted-auth failure inside the failover wrapper, and
+cleared by a successful counted serve. Selection order (below) places
+any account whose last failure is less than 12 hours old AFTER all
+non-cooling siblings — it is skipped while a healthy alternative
+exists, but still tried when every other sibling is cooling or has
+failed in the same pass. A cooled-down account is better than no
+attempt; cooldown deprioritizes, it never hard-excludes.
+
+**Ordering** (used by both the cold-start pick and failover):
+non-cooling accounts first, then cooling ones; within each partition,
+ascending usage count, ties broken by least-recently-used (smallest
+lastUsed), remaining ties keep the stored profile order (stable sort).
+The most-used account is therefore deliberately the last resort, and a
+recently failed account sits behind even that while it cools down.
+
+**Cumulative counts, no decay.** LFU self-balances: the least-used
+account is picked until its count catches up, so counts converge over
+time without any time-window bookkeeping. No decay is implemented.
+
+### Active account
+
+Per host group, one profile is active, persisted in Store (key
+`active-provider-by-host`, hostKey → providerId, same JSON-map pattern).
+Operations initiated for ANY profile of a host resolve to the group's
+active profile at the Repository entry points. Resolution rule: the
+recorded active if it is still in the group, else the LFU pick.
+
+- **Cold start:** FleetModel.init (once per process, before the first
+  section is entered) re-picks the active account for every
+  multi-account host by LFU and records it. Rotation never happens
+  mid-session: within a session the active account is sticky — it
+  changes only on failover or explicit selection, even if its usage
+  count rises past a sibling's during that session. The next cold start
+  re-picks by LFU.
+- **Explicit selection (confirmed):** opening a specific profile
+  (Route.Channels / Route.Vod via FleetModel.open) makes it the active
+  one for its host and serves that profile regardless of LFU rank or
+  cooldown. It counts as usage under the same metric — its served
+  operations increment like any other account's; there is no exemption
+  and no artificial increment for the open itself.
+- **Failover success:** the serving sibling becomes the active account
+  (sticky, as above).
+
+### Failover
+
+Triggers — auth-class failures ONLY, at operation-establishment time.
+Two new typed signals in Stalker.kt, both subclasses of `UserMessage`
+with byte-identical messages (UI rendering unchanged):
+
+- `PortalDeniedException` — thrown where `Session.call()` today throws
+  the PORTAL_DENIED_MESSAGE UserMessage (bare-body and envelope
+  "access denied" classifications).
+- `PortalAuthFailedException` — thrown where `session()` today throws
+  "Portal authorization failed…" after the single same-account re-auth
+  is exhausted.
+
+The Repository wrapper (`stalkerOp`) runs the operation against the
+active account; on either signal it records the account's failure
+timestamp (starting its cooldown) and tries the remaining siblings in
+selection order (each with its own session and its own single throttled
+re-auth, via the unchanged StalkerClient), one pass, each sibling at
+most once. First success: served, marked active, its failure timestamp
+cleared and its usage incremented at the worker's answer point. All
+siblings auth-fail: surface the most informative error — a denial if
+any account denied, else the authorization failure.
+
+Groups are strictly per host: failover and rotation NEVER cross hosts,
+even when two hosts share the same MAC (confirmed forbidden). Grouping
+keys on the host only; the MAC plays no role in it.
+
+NEVER fail over on: `HttpFailure` of any status (429 explicitly —
+account-hopping must not dodge rate limits), WrongEndpoint/discovery
+failures, HTML/invalid-response errors, network errors, or any other
+UserMessage. Those propagate immediately, as today. Cancellation is
+never caught (the wrapper catches only the two typed signals).
+
+**No mid-stream failover (Karan's constraint):** a stream already
+playing is never migrated. Failover happens only when an operation is
+(re)established — catalog load, VOD calls, create_link at play start.
+The player's own retry path issuing a fresh `liveWatch` call is a new
+establishment and may fail over; the playing stream itself does not
+switch accounts.
+
+### Where resolution applies
+
+Repository entry points wrapped: `channels`, `liveWatch`,
+`vodCategories`, `vodMovies`, `vodSeriesDetailPage`, `vodWatch`,
+`guide`. `liveWatch`'s refresh path uses the non-resolving private
+channel fetch so one operation resolves exactly once and stays on one
+account. `probe()` is deliberately NOT wrapped: the provider form's
+Test button must test exactly the account entered, saved or not.
+
+Per-profile data stays per-profile and correct because everything
+server-side keys off the serving (resolved) provider: StalkerClient
+sessions, the disk catalog cache (per-provider files), and Repository's
+in-memory VOD/guide caches (keyed by provider hash). UI-level
+per-profile stores (channel favorites, hidden categories, VOD favorite
+snapshots) remain keyed to the profile the user opened — safe because
+same-host siblings share one portal catalog and therefore the same
+channel/movie identities. A channel object handed to `liveWatch` from
+a sibling's catalog is valid for the serving account for the same
+reason. VOD drill-down pages are separate establishments; after a
+mid-drill failover the active account sticks, so later pages stay on
+the serving sibling.
+
+If `channels()` is answered by the active account's fresh disk cache,
+no portal call happens and no failover can trigger — correct: failover
+reacts to authorization errors, and a cache hit produces none.
+
+### Feature flag + UI visibility (confirmed)
+
+The whole behavior is gated by `Preferences.accountFailover`, a
+Settings toggle on the **Live TV settings** page under the "IPTV"
+heading ("Automatic account switching", with a one-line caption). It
+lives there because it is an IPTV-account behavior, next to "Manage
+IPTV profiles". **Default ON**: it is inert unless a host has 2+
+accounts, so defaulting on costs single-account users nothing and
+multi-account users get the protection without hunting for a switch.
+Flag OFF = behavior is exactly today's app, by construction:
+FleetModel builds the Repository with `accounts == null`, skips the
+cold-start pick and the selection marking — the pre-feature code path,
+not a branch inside it. Toggling the preference rebuilds the
+Repository; turning it on mid-session does not rotate (rotation is
+cold-start only).
+
+Account switches are VISIBLE, never silent:
+
+- The Channels and VOD routes are reconciled to the account that
+  actually serves: when FleetModel loads a Channels/Vod route whose
+  recorded active account differs from the route's profile, the route
+  is swapped to the serving profile before the screen is built, so the
+  provider-name headers Live and VOD already show name the serving
+  account, and per-profile UI state (favorites, hidden categories)
+  keys to it too.
+- An automatic switch — a failover inside an operation, or a
+  cold-start pick landing on a different account than the route asked
+  for — raises a one-shot notice naming the new account ("Switched to
+  account '<name>'"). The app has no Toast idiom today; the model
+  exposes a one-shot `accountNotice` state and MainActivity shows it
+  as an Android Toast and clears it. A failover during playback start
+  raises the same notice from the playback success path (the returned
+  Watch carries the serving provider). Repository records failover
+  switch events so a switch that happens inside a screen's own loads
+  is surfaced at the next model load instead of being lost.
+
+### Duplicate profile validation (confirmed)
+
+Karan: "Make sure user doesn't input another entry with same host and
+mac." Saving a Stalker profile (add OR edit) is rejected when another
+existing profile has the same host group key AND the same MAC. The
+check is a pure function (`duplicateAccount` in AccountGroups.kt) run
+by FleetModel.saveProvider after validation; rejection throws a
+UserMessage naming the existing profile ("This account already exists
+— '<name>' uses the same server and MAC address."), which the existing
+save flow turns into an in-form error with the form left open and the
+draft intact. No silent dedupe, no overwrite. MAC comparison is
+normalized (separators stripped, uppercased), so colon/dash/bare
+spellings of one MAC are the same MAC. The profile being edited is
+excluded by id: keeping your own host+MAC saves; editing INTO another
+profile's pair is rejected. Same host + different MAC (the feature
+itself) and same MAC + different host (separate group) are unaffected.
+Belt-and-braces: group construction also dedupes by normalized MAC
+within a group (first in stored order wins), so profiles created
+before this validation existed cannot produce an identical-twin
+failover pass.
+
+### Wiring
+
+- `AccountGroups.kt` (new): `portalHostKey`, `AccountUsage`,
+  `ActiveAccountStore` interface, `StalkerAccounts` (grouping,
+  LFU ordering, active resolution, cold-start pick, failover order,
+  markActive, noteServed).
+- `Store`: implements `ActiveAccountStore` over two prefs keys
+  (`active-provider-by-host`, `account-usage`); `resetProviders()`
+  removes both keys.
+- `Repository`: two new trailing optional constructor params
+  (`stalkerProviders: () -> List<Provider> = { emptyList() }`,
+  `accounts: StalkerAccounts? = null`) — every existing construction
+  (app + tests) compiles unchanged, and a null `accounts` keeps today's
+  behavior exactly. Plus `rotateAccountsForColdStart(providers)` and
+  `noteProfileOpened(provider)` passthroughs for FleetModel.
+- `FleetModel`: both Repository constructions go through one private
+  factory supplying `{ providers }` and `StalkerAccounts(store)`; init
+  calls the cold-start pick before entering the initial section;
+  `open()` marks an explicitly opened Channels/Vod profile active;
+  `removeProvider()` scrubs the removed id from both persisted maps.
+- `Stalker.kt`: the two exception classes and three throw-site swaps.
+  Nothing else in the client changes; sessions, throttling and the
+  tolerant classification are untouched.
+- Round 2: `Preferences.accountFailover` (default true) + the Settings
+  toggle; the factory passes `accounts` only while the flag is on and
+  `updatePreferences` rebuilds the Repository when the flag flips;
+  Channels/Vod route reconciliation + `accountNotice` state in
+  FleetModel, Toast display in MainActivity, the playback-start notice
+  in Playback; usage counting moves into the Repository fetch workers
+  at their portal-answer points; `noteAuthFailure` + cooldown-aware
+  ordering in StalkerAccounts (`AccountUsage` gains `lastFailureMs`);
+  `duplicateAccount` + `normalizedMac` in AccountGroups.kt, enforced
+  in FleetModel.saveProvider, with MAC dedupe inside group
+  construction.
+
+Scope (confirmed): Stalker portal only — no Stremio involvement, and
+test-connection/provider-setup (`probe()`) remains per-account exact
+and never fails over. Out of scope (deliberate): the profile-status
+rejection inside `authenticate()` ("The portal rejected this account
+or device…") is not a failover trigger — the locked triggers are the
+denial classification and exhausted re-auth only. No protocol changes,
+no new dependencies, tokens remain in-memory per account, nothing
+about credentials is persisted beyond the existing profile storage and
+the two new non-secret maps (host keys, provider ids, counts,
+timestamps).
+
+## Tests
+
+Pure-JVM, in-memory transports only (FakePortal style; no
+MockWebServer, no sockets). Note: Repository-level tests run
+StalkerClient on its real clock, so handshake-interval / re-auth
+throttling costs a few real 2 s waits across the suite — accepted.
+
+`StalkerAccountsTest` (pure logic, in-memory store):
+- Grouping: bare domain vs fuller path group together; different port
+  or different host do not; unparseable URL is a singleton.
+- Cold-start pick chooses the least-used sibling and skips the
+  most-used; equal counts pick the least-recently-used; no stats picks
+  the first sibling (baseline).
+- Failover order is ascending usage with the most-used last.
+- Explicit selection makes that profile active regardless of counts.
+- noteServed increments only the serving profile's count and refreshes
+  its lastUsed.
+
+`StalkerAccountFailoverTest` (Repository over a per-MAC FakePortal —
+behavior keyed by the MAC in the Cookie header; handshakes counted
+per MAC):
+- Primary denied → sibling serves and becomes active; a later call
+  stays on the sibling (no new handshakes against the dead account),
+  and only the sibling's usage count rose.
+- Primary auth-fails after its re-auth (2 handshakes) → failover;
+  sibling serves.
+- Failover tries siblings in ascending usage order: with the active
+  denied, the less-used sibling is attempted before the most-used one
+  (which is never attempted when the less-used serves); when the
+  less-used also denies, the most-used serves as last resort.
+- All accounts denied → the denial surfaces; each account was tried
+  exactly once (one handshake per MAC).
+- A different-host profile is never grouped or switched to.
+- 429 and network failure → NO failover (only the primary attempted,
+  error surfaces unchanged).
+- Usage increments only on successful service: an operation that fails
+  on every account changes no counts.
+- Stickiness within a session: after the cold-start pick, repeated
+  operations stay on the picked account even once its count passes a
+  sibling's (no mid-session re-pick).
+- Single-account host behaves exactly as today (denial surfaces
+  directly, same handshake counts as the bare client).
+
+Round-2 additions (confirmed decisions):
+- Cooldown: an account that failed 1h ago is skipped at the cold-start
+  pick even when it is the least-used; a failure 13h old is eligible
+  again; when every sibling is cooling, the LFU head is still picked;
+  in failover, a cooling sibling is ordered after the healthy ones and
+  is tried when they fail; a successful serve clears the failure
+  timestamp.
+- Metric: `channels()` answered from a fresh disk catalog cache does
+  NOT increment (temp-dir cache fixture, QueryOptimizationTest style);
+  a live catalog fetch increments exactly once.
+- Flag: Preferences decode defaults `accountFailover` to true and
+  round-trips false. Flag-off legacy behavior is the `accounts == null`
+  construction, already pinned by every pre-existing Repository suite.
+- Duplicate validation: add-duplicate rejected; colon/dash/bare MAC
+  spellings all count as the same MAC; edit-into-duplicate rejected;
+  edit-self unchanged passes; same-host/different-MAC passes;
+  same-MAC/different-host passes; grouping drops a legacy twin MAC.
+- Switch events: a failover records a switch event naming the serving
+  provider; consuming it clears it.
+
+All other suites green vs the environmental baseline (203 run / 46
+known MockWebServer/JVM-TCP failures; 230 run after round 1 + fixes).
+
+## Verification
+
+- Pure-JVM test cluster (kotlinc-embeddable 2.2.21 + JUnit, android.jar
+  off the run classpath).
+- @code-reviewer and @security-reviewer on the branch diff; a security
+  fail blocks merge.
+- APK via the manual pipeline, then `~/workspace/verify-apk.sh` must
+  print APK GATE: PASS.
+- dev3 release asset replaced; notes line appended.
+- TV check remains Karan's: configure two accounts on one host, kill
+  the active one's token via StbEmu (or use a denied account), and
+  confirm Live/VOD keep working on the sibling.
+
+## Outcome
+
+_(filled in at ship time)_

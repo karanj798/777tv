@@ -12,7 +12,7 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
-class Store(context: Context) {
+class Store(context: Context) : ActiveAccountStore {
     private val prefs = context.getSharedPreferences("fleet-tv", Context.MODE_PRIVATE)
     private val filesDir = context.filesDir
     private var progressSource:String?=null
@@ -38,6 +38,24 @@ class Store(context: Context) {
         val data = JSONObject()
         value.forEach { (id, groups) -> if (groups.isNotEmpty()) data.put(id, JSONArray(groups.sorted())) }
         prefs.edit().putString(key, data.toString()).apply()
+    }
+    override fun activeByHost(): Map<String, String> = runCatching {
+        val data = JSONObject(prefs.getString("active-provider-by-host", "{}")!!)
+        data.keys().asSequence().mapNotNull { host -> (data.opt(host) as? String)?.let { host to it } }.toMap()
+    }.getOrDefault(emptyMap())
+    override fun setActiveByHost(value: Map<String, String>) {
+        val data = JSONObject()
+        value.forEach { (host, id) -> data.put(host, id) }
+        prefs.edit().putString("active-provider-by-host", data.toString()).apply()
+    }
+    override fun usage(): Map<String, AccountUsage> = runCatching {
+        val data = JSONObject(prefs.getString("account-usage", "{}")!!)
+        data.keys().asSequence().mapNotNull { id -> data.optJSONObject(id)?.let { id to AccountUsage(it.optLong("count", 0), it.optLong("lastUsed", 0), it.optLong("lastFailed", 0)) } }.toMap()
+    }.getOrDefault(emptyMap())
+    override fun setUsage(value: Map<String, AccountUsage>) {
+        val data = JSONObject()
+        value.forEach { (id, usage) -> data.put(id, JSONObject().put("count", usage.count).put("lastUsed", usage.lastUsedMs).put("lastFailed", usage.lastFailureMs)) }
+        prefs.edit().putString("account-usage", data.toString()).apply()
     }
     fun clearHistory() { prefs.edit().remove("progress").apply();progressSource=null;progressEntries=emptyList(); readWarning = null }
     fun saved(): List<Title> = Decode.titles(array("saved"))
@@ -100,7 +118,7 @@ class Store(context: Context) {
     }
     fun resetProviders() {
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("fleet-tv-providers") }
-        prefs.edit().remove("providers-encrypted").remove("hidden-channel-categories").remove("hidden-vod-categories").apply()
+        prefs.edit().remove("providers-encrypted").remove("hidden-channel-categories").remove("hidden-vod-categories").remove("active-provider-by-host").remove("account-usage").apply()
         stalkerCatalogCache().clearAll()
     }
     /** Catalog cache rooted in app-private internal storage, never in SharedPreferences. */
