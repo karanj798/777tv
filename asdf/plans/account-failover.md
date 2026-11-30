@@ -489,3 +489,32 @@ in group, earliest-created fallback), startup with the default in
 cooldown selects the default, startup records no switch event, the
 first-operation error then drives selection to the LFU-first healthy
 sibling, and failover order / mid-session stickiness are unchanged.
+
+### Amendment outcome
+
+SHIPPED 2026-11-29. Branch feature/startup-default-account: 1c85a9f
+(implementation + tests + this amendment), merged to main (via 64e5dae,
+which also carries the player-icon-rasterization merge 1aaf47f) and
+pushed.
+
+- As built: `rotateForColdStart`/`rotateAccountsForColdStart` deleted;
+  `StalkerAccounts.groupDefault` resolves the group default (app
+  default provider via the `defaultProviderId` lambda wired from
+  FleetModel's preferences when it is a group member, else the group's
+  first profile in stored order); `selectStartupActive` records it for
+  every multi-account group at FleetModel.init, consulting neither
+  usage nor cooldown; `activeFor`'s no-record fallback is the group
+  default. Failover order, triggers, stickiness, counting, duplicate
+  validation and the flag are untouched.
+- Reviews: @code-reviewer APPROVE (three Low findings: the FleetModel
+  startup-toast path is pinned by argument rather than by a model-level
+  test; a legacy MAC-deduped twin as default would still reconcile with
+  a notice — pre-existing first-twin-wins dedupe semantics; the
+  app-default branch is pinned at unit level, Repository-level tests
+  cover the earliest-created branch), @security-reviewer PASS.
+- Tests: full pure-JVM suite 268 run / 46 failures — the failure set is
+  identical to the environmental baseline (MockWebServer / JVM-TCP).
+  All startup-default, cooldown-at-startup and reactive-selection tests
+  pass.
+- Change label: fix: startup selects the default account; LFU orders
+  failover only.
