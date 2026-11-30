@@ -162,3 +162,46 @@ denied — must match pristine-main counts).
 
 - Layout, navigation, behavior, protocol changes; new
   dependencies; a third skin; per-screen theme overrides.
+
+## Outcome
+
+SHIPPED 2026-11-29 on feature/themes (implementation 076c56f,
+fix round 695267a), merged to main and pushed. As designed:
+
+- `Theme.kt`: `AppTheme` with the 17 role tokens from the
+  table; `appThemeFor` falls back to Default; `ThemeState`
+  holds the active theme. `INK/PANEL/RAISED/MUTED` are now
+  getters over it; `focusBackground()`, `action()` text
+  colors, a shared `listFocusBackground()` at the 8 list
+  sites, and `focusAwareText()` on container-row texts carry
+  the white-pill treatment (Default resolves to today's exact
+  literals everywhere — pinned by ThemeTest).
+- Two deviations from the plan text, both approved in code
+  review: (a) the shell tab's selected fill uses the
+  `selectedFill` token, not panel — the parent code is
+  `round(RAISED)` there, and panel would have drifted
+  Default; (b) VodListRow's inner column also enables
+  duplicate parent state, without which the focus state
+  never reaches the name/meta grandchildren.
+- Reviews: @security-reviewer PASS. @code-reviewer CHANGES
+  REQUESTED on 076c56f (Default parity airtight; blockers
+  were TiviMate-only: chrome built before the model applied
+  a stored TiviMate theme on cold start; StreamCard, add-on
+  rows, and the ProviderForm "Display VOD" checkbox kept
+  white text on the white pill; Retry button not refreshed
+  on a live flip) → fix round 695267a (model force-created
+  at the top of onCreate; focus-aware text + duplicate-state
+  chains on those surfaces; state-list label/tint on the
+  checkbox; makeRetry() factory swapped in on a flip) →
+  delta re-review APPROVE, Default exact in every state.
+- Tests: ThemeTest 8/8 (preference default/round-trip/
+  missing-key/unknown-value, full token pins for both skins,
+  appThemeFor fallback, ThemeState flip → getters). Full
+  pure-JVM suite 181 run / 46 failures — identical to the
+  pristine-main environmental baseline (MockWebServer,
+  JVM TCP denied); no previously-passing test failed.
+- TV check is Karan's: Settings → Appearance → Theme →
+  TiviMate re-skins the app live (white-pill focus, blue
+  accent, navy backgrounds); Theme → Default restores
+  today's exact look; a cold start with TiviMate stored
+  comes up fully TiviMate, chrome included.

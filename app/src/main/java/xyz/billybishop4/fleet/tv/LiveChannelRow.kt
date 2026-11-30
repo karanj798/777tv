@@ -42,7 +42,7 @@ internal class LiveChannelRow(private val a: MainActivity,
         layoutParams=RecyclerView.LayoutParams(-1,a.dp(58)).apply { bottomMargin=a.dp(3) }
         isFocusable=true;isFocusableInTouchMode=true;isClickable=true;isLongClickable=true
         background=StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused),a.round(0xFF39393C.toInt(),WHITE))
+            addState(intArrayOf(android.R.attr.state_focused),a.round(ThemeState.current.channelFocusFill,ThemeState.current.focusStroke))
             addState(intArrayOf(android.R.attr.state_selected),a.round(PANEL))
             addState(intArrayOf(),a.round(android.graphics.Color.TRANSPARENT))
         }
@@ -107,9 +107,19 @@ internal class LiveChannelRow(private val a: MainActivity,
     }
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) { super.onSizeChanged(w,h,oldw,oldh);shapeText();layoutLogo() }
     override fun onRtlPropertiesChanged(direction:Int) { super.onRtlPropertiesChanged(direction);shapeText();layoutLogo() }
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
+        super.onFocusChanged(focused, direction, previouslyFocusedRect)
+        invalidate()
+    }
     override fun onDraw(canvas:Canvas) {
         super.onDraw(canvas)
         if(channel==null)return
+        // Paint colors follow focus (focused text sits on the theme's
+        // channel focus fill); color does not affect text metrics.
+        val theme=ThemeState.current
+        namePaint.color=if(isFocused)theme.focusText else theme.text
+        numberPaint.color=if(isFocused)theme.focusMuted else theme.muted
+        starPaint.color=if(isFocused)theme.focusText else theme.text
         val first=nameLayout?:return;val second=numberLayout
         val top=(height-first.height-(second?.let { it.height+a.dp(4) }?:0))/2f
         canvas.save();canvas.translate(textX,top);first.draw(canvas)

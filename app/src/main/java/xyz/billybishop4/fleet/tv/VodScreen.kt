@@ -275,11 +275,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         includeFontPadding = false
         setPadding(a.dp(16), a.dp(4), a.dp(16), a.dp(4))
         ellipsize = android.text.TextUtils.TruncateAt.END; textSize = 13f
-        background = android.graphics.drawable.StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), a.round(RAISED, WHITE))
-            addState(intArrayOf(android.R.attr.state_selected), a.round(PANEL))
-            addState(intArrayOf(), a.round(Color.TRANSPARENT))
-        }
+        background = a.listFocusBackground(PANEL, Color.TRANSPARENT)
     }
 
     private fun loadCategories() {
@@ -1149,19 +1145,15 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         private val thumb = ImageView(a).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; background = a.round(PANEL)
         }
-        private val name = a.text("", 17f, bold = true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
-        private val meta = a.text("", 13f, MUTED).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        private val name = a.text("", 17f, bold = true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; focusAwareText() }
+        private val meta = a.text("", 13f, MUTED).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; focusAwareText(muted = true) }
         init {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; pad(8)
             isFocusable = true; isFocusableInTouchMode = true; isClickable = true
             layoutParams = RecyclerView.LayoutParams(-1, a.dp(88)).apply { bottomMargin = a.dp(6) }
-            background = android.graphics.drawable.StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_focused), a.round(RAISED, WHITE))
-                addState(intArrayOf(android.R.attr.state_selected), a.round(RAISED))
-                addState(intArrayOf(), a.round(Color.TRANSPARENT))
-            }
+            background = a.listFocusBackground(ThemeState.current.selectedFill, Color.TRANSPARENT)
             addView(thumb, LayoutParams(a.dp(THUMB_WIDTH_DP), a.dp(THUMB_HEIGHT_DP)).apply { marginEnd = a.dp(14) })
-            addView(a.column().apply { add(name); gap(5); add(meta) }, LayoutParams(0, -2, 1f))
+            addView(a.column().apply { setDuplicateParentStateEnabled(true); add(name); gap(5); add(meta) }, LayoutParams(0, -2, 1f))
         }
         fun bind(row: VodRow) {
             when (row) {

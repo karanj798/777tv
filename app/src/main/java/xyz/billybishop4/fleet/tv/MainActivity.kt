@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
     private val artworkDelegate = lazy { ArtworkLoader.get(this) }
     internal val artwork get() = artworkDelegate.value
     private var lastLarge: Boolean? = null
+    private var lastTheme: String? = null
     internal val posterPool = androidx.recyclerview.widget.RecyclerView.RecycledViewPool()
     private lateinit var root: FrameLayout
     private lateinit var chrome: LinearLayout
@@ -76,6 +77,10 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Force ViewModel creation before any view is built: FleetModel.init
+        // applies the stored theme to ThemeState, so root/chrome/errorRow
+        // below capture the correct skin on a cold start.
+        @Suppress("UNUSED_EXPRESSION") model.preferences
         savedInstanceState?.getBundle("screen-states")?.let { saved -> saved.keySet().forEach { key -> saved.getParcelable<Parcelable>(key)?.let { states[key]=it } } }
         savedInstanceState?.getBundle("screen-focus")?.let { saved -> saved.keySet().forEach { key -> saved.getBundle(key)?.let { b ->
             b.getString("tag")?.let { focusStates[key]=FocusToken(it,b.getString("parent")) }
@@ -91,7 +96,7 @@ class MainActivity : ComponentActivity() {
         chrome = column(); chrome.add(topBar(), height = dp(66))
         val content = column().apply { setPadding(dp(24), 0, dp(24), dp(18)) }
         error = text("", 13f, 0xFFFFC4C4.toInt()).apply { tag = "error";maxLines=3 }
-        retry = action("Retry","Try again") { model.retry() }.quiet()
+        retry = makeRetry()
         errorRow=row().apply {
             background=round(PANEL);pad(10);visibility=View.GONE
             addView(error,LinearLayout.LayoutParams(0,-2,1f));button(retry)
@@ -133,11 +138,7 @@ class MainActivity : ComponentActivity() {
     }.apply {
         id=View.generateViewId()
         tag = "navigation:$label"
-        background = android.graphics.drawable.StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), round(RAISED, WHITE))
-            addState(intArrayOf(android.R.attr.state_selected), round(RAISED))
-            addState(intArrayOf(), round(android.graphics.Color.TRANSPARENT))
-        }
+        background = listFocusBackground(ThemeState.current.selectedFill, android.graphics.Color.TRANSPARENT)
     }
     private fun tabParams(section: Section, last: Boolean) = LinearLayout.LayoutParams(when (section) {
         Section.LIVE -> dp(112)
@@ -187,6 +188,7 @@ class MainActivity : ComponentActivity() {
         bar.addView(settings, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
         return bar
     }
+    private fun makeRetry(): Button = action("Retry", "Try again") { model.retry() }.quiet()
     private fun scheduleRender() {
         if (queued || isFinishing || isDestroyed) return
         queued = true
@@ -324,7 +326,27 @@ class MainActivity : ComponentActivity() {
     }
     internal fun render() {
         val route = model.route; val next = key(route)
-        val changed=screenKey!=next || screenRoute!=route
+        // A theme flip (Settings only) rebuilds the screen and refreshes
+        // the chrome in place; ThemeState was already applied by the model.
+        val themeChanged = lastTheme != null && lastTheme != model.preferences.theme
+        if (themeChanged) {
+            lastTheme = model.preferences.theme
+            root.setBackgroundColor(INK)
+            errorRow.background = round(PANEL)
+            // The retry button is built once in onCreate; its quiet()
+            // background and action() text list hold colors resolved
+            // under the old theme, so rebuild and swap it in place.
+            val retryIndex = errorRow.indexOfChild(retry)
+            if (retryIndex >= 0) {
+                errorRow.removeViewAt(retryIndex)
+                retry = makeRetry()
+                errorRow.addView(retry, retryIndex, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
+            }
+            chrome.removeViewAt(0)
+            builtSections = emptyList()
+            chrome.addView(topBar(), 0, LinearLayout.LayoutParams(-1, dp(66)))
+        } else if (lastTheme == null) lastTheme = model.preferences.theme
+        val changed=screenKey!=next || screenRoute!=route || themeChanged
         if (lastLarge != model.preferences.largePosters) { posterPool.clear(); lastLarge = model.preferences.largePosters }
         if (route is Route.Player) {
             if (changed) {

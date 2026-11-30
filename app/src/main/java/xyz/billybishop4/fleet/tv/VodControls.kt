@@ -46,7 +46,7 @@ internal class VodControls(
     private val bar = SeekBar(a).apply {
         tag = "vod-progress"; id = View.generateViewId(); max = 100000
         isFocusable = true; isFocusableInTouchMode = true
-        progressTintList = ColorStateList.valueOf(WHITE)
+        progressTintList = ColorStateList.valueOf(ThemeState.current.seekProgress)
         secondaryProgressTintList = ColorStateList.valueOf(0x66FFFFFF)
         progressBackgroundTintList = ColorStateList.valueOf(0x33FFFFFF)
         thumbTintList = ColorStateList.valueOf(WHITE)
@@ -55,7 +55,7 @@ internal class VodControls(
         fun line(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = a.dp(1).toFloat() }
         progressDrawable = LayerDrawable(arrayOf(line(0x33FFFFFF),
             ClipDrawable(line(0x66FFFFFF), Gravity.LEFT, ClipDrawable.HORIZONTAL),
-            ClipDrawable(line(WHITE), Gravity.LEFT, ClipDrawable.HORIZONTAL))).apply {
+            ClipDrawable(line(ThemeState.current.seekProgress), Gravity.LEFT, ClipDrawable.HORIZONTAL))).apply {
             setId(0, android.R.id.background); setId(1, android.R.id.secondaryProgress); setId(2, android.R.id.progress)
             for (index in 0..2) { setLayerHeight(index, a.dp(2)); setLayerGravity(index, Gravity.CENTER_VERTICAL) }
         }
@@ -218,8 +218,8 @@ internal class VodControls(
             if (ring != Color.TRANSPARENT) setStroke(a.dp(4), ring)
         }
         background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), circle(0xFFFFD600.toInt()))
-            addState(intArrayOf(android.R.attr.state_pressed), circle(0xFFFFD600.toInt()))
+            addState(intArrayOf(android.R.attr.state_focused), circle(ThemeState.current.focusRing))
+            addState(intArrayOf(android.R.attr.state_pressed), circle(ThemeState.current.focusRing))
             addState(intArrayOf(), circle(Color.TRANSPARENT))
         }
         stateListAnimator = null; setOnClickListener { interacted(); togglePlayback() }

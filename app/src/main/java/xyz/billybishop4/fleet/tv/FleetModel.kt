@@ -127,6 +127,8 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     val defaultProfile: Provider? get() = providers.firstOrNull { it.kind == "stalker" && it.id == preferences.defaultProfileId }
         ?: providers.firstOrNull { it.kind == "stalker" }
     init {
+        // Apply the stored theme before any screen is built.
+        ThemeState.current = appThemeFor(preferences.theme)
         when (initialSection) {
             Section.LIVE -> enterLive()
             Section.VOD -> enterVod()
@@ -497,6 +499,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     fun discardProviderDraft() { providerDraft = null; back() }
     fun updatePreferences(value: Preferences) {
         preferences = Preferences.decode(value.json()); store.preferences(preferences)
+        ThemeState.current = appThemeFor(preferences.theme)
         if (!preferences.vodEnabled) {
             val scrubbed = history.map(::scrubVodLocation)
             history.clear(); history.addAll(scrubbed)

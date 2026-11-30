@@ -106,8 +106,8 @@ internal class LiveControls(
             if (ring != Color.TRANSPARENT) setStroke(a.dp(4), ring)
         }
         background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), circle(0xFFFFD600.toInt()))
-            addState(intArrayOf(android.R.attr.state_pressed), circle(0xFFFFD600.toInt()))
+            addState(intArrayOf(android.R.attr.state_focused), circle(ThemeState.current.focusRing))
+            addState(intArrayOf(android.R.attr.state_pressed), circle(ThemeState.current.focusRing))
             addState(intArrayOf(), circle(Color.TRANSPARENT))
         }
         stateListAnimator = null; setOnClickListener { interacted(); togglePlayback() }

@@ -1,6 +1,7 @@
 package xyz.billybishop4.fleet.tv
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.os.Parcelable
 import android.text.TextUtils
@@ -34,11 +35,7 @@ internal class SettingsScreen(private val a: MainActivity) : NativeScreen {
             val button = a.action(label, name) { selectPage(name) }.apply {
                 id = View.generateViewId(); gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                background = android.graphics.drawable.StateListDrawable().apply {
-                    addState(intArrayOf(android.R.attr.state_focused), a.round(RAISED, WHITE))
-                    addState(intArrayOf(android.R.attr.state_selected), a.round(RAISED))
-                    addState(intArrayOf(), a.round(android.graphics.Color.TRANSPARENT))
-                }
+                background = a.listFocusBackground(ThemeState.current.selectedFill, android.graphics.Color.TRANSPARENT)
             }
             categories[name] = button
             rail.add(button, height = a.dp(48)); rail.gap(5)
@@ -115,6 +112,7 @@ internal class SettingsScreen(private val a: MainActivity) : NativeScreen {
                 }
                 choice("Startup screen", listOf("On-Demand", "Live TV", "VOD"), { m.preferences.startSection }) { m.updatePreferences(m.preferences.copy(startSection = it)) }
                 choice("Poster size", listOf(false, true), { m.preferences.largePosters }, { if (it) "Large" else "Standard" }) { m.updatePreferences(m.preferences.copy(largePosters = it)) }
+                choice("Theme", listOf("Default", "TiviMate"), { m.preferences.theme }) { m.updatePreferences(m.preferences.copy(theme = it)) }
                 page.gap(12); heading("Search home")
                 toggle("Show continue watching", { m.preferences.showContinue }) { m.updatePreferences(m.preferences.copy(showContinue = !m.preferences.showContinue)) }
                 toggle("Show recently watched", { m.preferences.showRecent }) { m.updatePreferences(m.preferences.copy(showRecent = !m.preferences.showRecent)) }
@@ -181,21 +179,30 @@ internal class SettingsScreen(private val a: MainActivity) : NativeScreen {
 }
 
 private class SettingRow(context: Context, name: String, private val checkable: Boolean) : LinearLayout(context) {
-    private val value = context.text("", 14f, MUTED)
+    private val value = context.text("", 14f, MUTED).apply { setDuplicateParentStateEnabled(true) }
     private var checked = false
     init {
         orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         isFocusable = true; isFocusableInTouchMode = true; isClickable = true
         minimumHeight = context.dp(54); setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
         background = context.focusBackground()
-        addView(context.text(name, 14f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, LayoutParams(0, -2, 1f))
+        addView(context.text(name, 14f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; focusAwareText() }, LayoutParams(0, -2, 1f))
         addView(value, LayoutParams(-2, -2).apply { marginStart = context.dp(16) })
-        if (!checkable) addView(context.text("›", 19f, MUTED), LayoutParams(-2, -2).apply { marginStart = context.dp(12) })
+        if (!checkable) addView(context.text("›", 19f, MUTED).apply { focusAwareText(muted = true) }, LayoutParams(-2, -2).apply { marginStart = context.dp(12) })
     }
     fun bind(text: String, selected: Boolean?) {
         if (value.text.toString() != text) value.text = text
         checked = selected == true
-        value.setTextColor(if (checked) WHITE else MUTED)
+        // A state list (not a raw color) so the checked/unchecked
+        // distinction survives focus: on a focused row the value takes
+        // the theme's on-focus text tokens, at rest text/muted.
+        val theme = ThemeState.current
+        value.setTextColor(ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+            intArrayOf(
+                if (checked) theme.focusText else theme.focusMuted,
+                if (checked) theme.focusText else theme.focusMuted,
+                if (checked) theme.text else theme.muted)))
     }
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
