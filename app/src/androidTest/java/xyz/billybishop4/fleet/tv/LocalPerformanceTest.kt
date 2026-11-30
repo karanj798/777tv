@@ -24,8 +24,8 @@ class LocalPerformanceTest : NativeTestBase() {
         await { ui { grid.childCount > 0 } }; ui { grid.getChildAt(0).apply { requestFocus();performClick() } }
         await(45000) { JSONObject(ui { a.playbackInfo }).optBoolean("playing") }
         val dir = ui { a.getExternalFilesDir(null)!! }
-        File(dir, "player-memory-before.txt").writeText(device.executeShellCommand("dumpsys meminfo xyz.billybishop4.fleet.tv"))
-        device.executeShellCommand("dumpsys gfxinfo xyz.billybishop4.fleet.tv reset")
+        File(dir, "player-memory-before.txt").writeText(device.executeShellCommand("dumpsys meminfo xyz.billybishop4.fleet.tv.dev"))
+        device.executeShellCommand("dumpsys gfxinfo xyz.billybishop4.fleet.tv.dev reset")
         val started = SystemClock.elapsedRealtime()
         repeat(3) {
             for (key in listOf(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP)) repeat(24) {
@@ -33,7 +33,7 @@ class LocalPerformanceTest : NativeTestBase() {
             }
         }
         val elapsed = SystemClock.elapsedRealtime() - started
-        File(dir, "player-scroll-gfx.txt").writeText(device.executeShellCommand("dumpsys gfxinfo xyz.billybishop4.fleet.tv framestats"))
+        File(dir, "player-scroll-gfx.txt").writeText(device.executeShellCommand("dumpsys gfxinfo xyz.billybishop4.fleet.tv.dev framestats"))
         val views = ui { grid.childCount }; assertTrue(views < 20)
         val switches = JSONArray()
         repeat(8) { i ->
@@ -47,7 +47,7 @@ class LocalPerformanceTest : NativeTestBase() {
             await { tagged("channels")?.isShown==false }
             device.pressBack(); await { tagged("channels")?.isShown==true && tagged("channel:${channel.id}")?.hasFocus()==true }
         }
-        File(dir, "player-memory-after.txt").writeText(device.executeShellCommand("dumpsys meminfo xyz.billybishop4.fleet.tv"))
+        File(dir, "player-memory-after.txt").writeText(device.executeShellCommand("dumpsys meminfo xyz.billybishop4.fleet.tv.dev"))
         val report = JSONObject().put("device", Build.MODEL)
             .put("api", Build.VERSION.SDK_INT).put("abis", JSONArray(Build.SUPPORTED_ABIS.toList()))
             .put("renderer",InstrumentationRegistry.getArguments().getString("renderer","unspecified"))
@@ -55,7 +55,7 @@ class LocalPerformanceTest : NativeTestBase() {
             .put("media", "Generated 640x360 H264/AAC local HLS").put("channels", 6000).put("attachedChannelRows", views)
             .put("scrollEvents", 144).put("scrollElapsedMs", elapsed).put("switches", switches)
         ui { a.model.showProfiles() }; await { ui { a.activePlayer == null } }; SystemClock.sleep(1500)
-        File(dir, "player-memory-stopped.txt").writeText(device.executeShellCommand("dumpsys meminfo xyz.billybishop4.fleet.tv"))
+        File(dir, "player-memory-stopped.txt").writeText(device.executeShellCommand("dumpsys meminfo xyz.billybishop4.fleet.tv.dev"))
         File(dir, "native06-local-performance.json").writeText(report.toString(2)); screenshot("native06-final-local")
     }
 }
