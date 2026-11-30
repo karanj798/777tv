@@ -212,7 +212,9 @@ class StalkerAccounts(
      * stored preferences of the previous build) when it belongs to
      * the group, else the group's earliest-created profile — so the
      * first launch starts where the previous build would have. A
-     * group that already has a recorded active is never overwritten.
+     * group whose recorded active is still a member is never
+     * overwritten; a stale recorded id (profile since deleted)
+     * counts as unrecorded.
      */
     fun seedActiveFromLegacyDefault(providers: List<Provider>, legacyDefaultId: String?) {
         synchronized(lock) {
@@ -220,7 +222,10 @@ class StalkerAccounts(
             val legacy = legacyDefaultId?.takeIf { it.isNotBlank() }
             groups(providers).filter { it.size > 1 }.forEach { group ->
                 val key = portalGroupKey(group.first().url) ?: return@forEach
-                if (key !in recorded) markActive(group.firstOrNull { it.id == legacy } ?: group.first())
+                // A recorded id that is no longer a group member is
+                // stale, not an active account: it seeds like an
+                // unrecorded group (mirrors ensureStartupActive).
+                if (group.none { it.id == recorded[key] }) markActive(group.firstOrNull { it.id == legacy } ?: group.first())
             }
         }
     }

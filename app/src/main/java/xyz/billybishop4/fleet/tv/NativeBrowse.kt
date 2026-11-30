@@ -90,7 +90,10 @@ internal class ProfilesScreen(private val a:MainActivity):NativeScreen {
         }
     }
     override fun focusTarget():View? = if(m.providerStorageError)repair else if(m.providers.isEmpty())add else {
-        val preferred=m.currentProfile?.id
+        // Focus the card section entry would open: the current profile,
+        // or the bootstrap (first stalker) profile before anything has
+        // been opened — never a non-stalker "Setup required" card.
+        val preferred=resolveEntryProfile(m.providers,m.currentProfile?.id)?.id
         (0 until list.childCount).map { list.getChildAt(it) as ProfileCard }.firstOrNull { it.profileId==preferred }?.primary
             ?: (list.getChildAt(0) as? ProfileCard)?.primary
     }

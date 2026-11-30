@@ -721,9 +721,9 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     fun clearHistory() { store.clearHistory(); progress = emptyList() }
     fun resetProviders() {
         try {
-            store.resetProviders(); providers = emptyList(); providerStorageError = false; favorites = emptySet(); store.favorites(emptySet()); hiddenCategories = emptyMap(); providerDraft = null
+            currentProfileId = ""; store.resetProviders(); providers = emptyList(); providerStorageError = false; favorites = emptySet(); store.favorites(emptySet()); hiddenCategories = emptyMap(); providerDraft = null
             hiddenVodCategories = emptyMap(); legacyHiddenVodCategories = emptyMap(); vodFavorites = emptyList(); store.vodFavorites(emptyList())
-            currentProfileId = ""; channelProvider = null; channels = emptyList()
+            channelProvider = null; channels = emptyList()
             for(i in history.indices)if(history[i].route is Route.Channels || history[i].route is Route.Vod || history[i].route is Route.EditProvider || (history[i].route as? Route.Player)?.watch?.live==true)
                 history[i]=Location(Route.Browse(Section.LIVE),Section.LIVE)
             if(route is Route.Channels || route is Route.Vod || route is Route.EditProvider || (route as? Route.Player)?.watch?.live==true) {

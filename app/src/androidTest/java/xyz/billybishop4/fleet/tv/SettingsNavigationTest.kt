@@ -76,6 +76,9 @@ class SettingsNavigationTest : NativeTestBase() {
         val p=profile("Startup fixture")
         ui {
             a.model.saveProvider(p)
+            // Opening the profile establishes it as the app's current
+            // profile (persisted state the cold starts below resolve).
+            a.model.open(Route.Channels(p))
             val legacy=a.model.preferences.json().apply { remove("startupScreen");put("startSection","Live TV") }
             a.getSharedPreferences("fleet-tv",0).edit().putString("preferences",legacy.toString()).commit()
         }

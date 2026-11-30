@@ -140,6 +140,18 @@ class StalkerAccountsTest {
         assertEquals("b", store.active["portal.example"])
     }
 
+    @Test fun `upgrade seeding replaces a stale recorded id with the legacy default`() {
+        val store = AccountsMemoryStore()
+        val a = provider("a", "http://portal.example/c/")
+        val b = provider("b", "http://portal.example/c/")
+        // The active map holds an id whose profile was deleted before
+        // the upgrade: stale, not an active account — the group seeds
+        // from the legacy default exactly like an unrecorded group.
+        store.active = mapOf("portal.example" to "gone")
+        accounts(store).seedActiveFromLegacyDefault(listOf(a, b), legacyDefaultId = "b")
+        assertEquals("b", store.active["portal.example"])
+    }
+
     @Test fun `upgrade seeding falls back to the earliest created when the legacy default is not in the group`() {
         val store = AccountsMemoryStore()
         val a = provider("a", "http://portal.example/c/")
