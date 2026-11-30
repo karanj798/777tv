@@ -185,6 +185,11 @@ internal object AppIcons {
  * when a tint (or stateful tint list) is set, every path is painted
  * in the tint color resolved for the current state; without one, in
  * [AppIcons.PAINT_COLOR]. Alpha and color filter are honored.
+ *
+ * Invariant: instances are never shared between views (appIcon()
+ * returns a fresh one per call site) and the class does not
+ * implement mutate()/ConstantState — tint and alpha are per-instance
+ * state, so a shared instance would cross-tint. Keep it that way.
  */
 internal class IconDrawable(
     private val paths: List<ParsedIconPath>,

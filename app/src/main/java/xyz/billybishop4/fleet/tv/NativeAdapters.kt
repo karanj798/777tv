@@ -65,19 +65,10 @@ internal class PosterCard(context: Context, private val loader: ArtworkLoader, p
         add(image, height = context.dp(widthDp * 3 / 2)); gap(6)
         label.maxLines = 1; label.ellipsize = TextUtils.TruncateAt.END; add(label); gap(4)
         setOnClickListener { title?.let { value -> open?.invoke(value) } }
-        setOnFocusChangeListener { _, _ -> applyFocusState() }
-        applyFocusState()
     }
-    /**
-     * Focus hook kept for the ring foreground above: the shipped look
-     * has no poster treatment beyond the focus ring, so there is
-     * nothing further to apply when focus moves.
-     */
-    private fun applyFocusState() = Unit
     fun bind(value: Title, click: (Title) -> Unit) {
         open = click; title = value; contentDescription = value.name; tag = "title:${value.key}"; label.text = value.name
         image.refreshDrawableState()
-        applyFocusState()
         loader.show(image, model.repository.artwork(value.poster), context.dp(widthDp), context.dp(widthDp * 3 / 2))
     }
     fun release() { image.dispose(); image.setImageDrawable(null); image.tag = null; title = null; open = null }

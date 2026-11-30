@@ -64,10 +64,13 @@ class ThemeTest {
     @Test fun `legacy preferences json with an orphaned theme key decodes harmlessly`() {
         // JSON exactly as the removed skins experiment wrote it (the
         // removed skin's name is assembled so its literal never lands
-        // in the source tree again).
-        val legacy = Preferences().json().apply { put("theme", "Tivi" + "Mate") }
+        // in the source tree again). A non-default field rides along
+        // so a decode regression that dropped real data next to the
+        // orphan would fail here too.
+        val expected = Preferences(vodEnabled = true, seekSeconds = 30)
+        val legacy = expected.json().apply { put("theme", "Tivi" + "Mate") }
         val decoded = Preferences.decode(legacy)
-        assertEquals(Preferences(), decoded)
+        assertEquals(expected, decoded)
         // And the orphan does not survive a re-encode: the preference
         // is gone, not merely hidden.
         assertFalse(decoded.json().has("theme"))
