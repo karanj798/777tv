@@ -239,7 +239,16 @@ internal class PlayerControls(
     /** The anchor transport button: a 60dp white-filled circle with a dark glyph and a bright focus ring. */
     private fun bigPlayButton() = ImageButton(a).apply {
         contentDescription = "Pause"; tag = "player-play-pause"; id = View.generateViewId()
-        isFocusable = true; isFocusableInTouchMode = true; scaleType = ImageView.ScaleType.FIT_CENTER; setImageDrawable(pauseDrawable)
+        // FIT_XY, not FIT_CENTER: the icon drawable then receives its
+        // real display bounds and paints its paths straight into them,
+        // with no ImageView scale matrix in between (FIT_CENTER hands
+        // a drawable its intrinsic-size bounds and matrix-scales it
+        // into the content rect). For path drawing the net transform
+        // is identical either way — this is a contract fix: direct
+        // display bounds can't silently degrade if the drawable ever
+        // rasterizes, and it matches how the reference player draws
+        // its vectors at laid-out size.
+        isFocusable = true; isFocusableInTouchMode = true; scaleType = ImageView.ScaleType.FIT_XY; setImageDrawable(pauseDrawable)
         val inset = a.dp(16)
         setPadding(inset, inset, inset, inset)
         fun circle(ring: Int) = GradientDrawable().apply {
@@ -255,8 +264,12 @@ internal class PlayerControls(
     }
     private fun iconButton(label: String, tag: String, drawable: Drawable, action: () -> Unit) = ImageButton(a).apply {
         contentDescription = label; this.tag = tag; id = View.generateViewId()
-        isFocusable = true; isFocusableInTouchMode = true; scaleType = ImageView.ScaleType.FIT_CENTER; setImageDrawable(drawable)
-        val inset = a.dp(11)
+        // FIT_XY for the same reason as the play button: the drawable
+        // gets its display bounds directly, with no intrinsic-size +
+        // matrix indirection in between. Uniform padding keeps the
+        // content rect square, so FIT_XY cannot distort the glyph.
+        isFocusable = true; isFocusableInTouchMode = true; scaleType = ImageView.ScaleType.FIT_XY; setImageDrawable(drawable)
+        val inset = a.dp(9)
         setPadding(inset, inset, inset, inset)
         imageTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(WHITE, 0xDDFFFFFF.toInt()))
         val radius = ThemeState.current.controlRadiusDp
