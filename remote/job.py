@@ -118,11 +118,11 @@ def ui_tests():
     run(adb+['install','-r','app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'])
     with (OUT/'instrumentation.log').open('wb') as log:
         p=subprocess.Popen(adb+['shell','am','instrument','-w','-r','-e','renderer','remote-swiftshader','-e','class',SPEC['classes'],
-            'xyz.billybishop4.fleet.tv.test/androidx.test.runner.AndroidJUnitRunner'],env=ENV,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+            'xyz.billybishop4.fleet.tv.dev.test/androidx.test.runner.AndroidJUnitRunner'],env=ENV,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
         try:p.wait(timeout=1800)
         except subprocess.TimeoutExpired:os.killpg(p.pid,signal.SIGKILL);p.wait();raise
     run(adb+['pull','/sdcard/Download',str(OUT/'screenshots')],check=False)
-    run(adb+['pull','/sdcard/Android/data/xyz.billybishop4.fleet.tv/files',str(OUT/'device-files')],check=False)
+    run(adb+['pull','/sdcard/Android/data/xyz.billybishop4.fleet.tv.dev/files',str(OUT/'device-files')],check=False)
     run(adb+['logcat','-d','-t','1000'],check=False)
     output=(OUT/'instrumentation.log').read_text()
     print(output[-10000:],flush=True)

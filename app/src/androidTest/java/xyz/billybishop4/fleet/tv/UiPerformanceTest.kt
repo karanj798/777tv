@@ -42,7 +42,7 @@ class UiPerformanceTest : NativeTestBase() {
             assertTrue("Scrolling stalled",done.await(90,TimeUnit.SECONDS))
         }
         scroll(24);SystemClock.sleep(300)
-        File(dir,"ui-memory-before.txt").writeText(device.executeShellCommand("dumpsys meminfo xyz.billybishop4.fleet.tv"))
+        File(dir,"ui-memory-before.txt").writeText(device.executeShellCommand("dumpsys meminfo xyz.billybishop4.fleet.tv.dev"))
         val gcBefore=Debug.getRuntimeStats();val cpu=Process.getElapsedCpuTime();val started=SystemClock.elapsedRealtime()
         ui { a.window.addOnFrameMetricsAvailableListener(listener,Handler(thread.looper)) }
         try { scroll(180);SystemClock.sleep(300) }
@@ -56,7 +56,7 @@ class UiPerformanceTest : NativeTestBase() {
             ui { a.model.top(Section.SEARCH) };await { tagged("search-home")?.isShown==true && ui{!a.model.busy} }
             ui { a.model.top(Section.LIVE) };await { find(p.name)!=null && tagged("channels")?.isShown==true && ui{!a.model.busy} }
         }
-        File(dir,"ui-memory-after-navigation.txt").writeText(device.executeShellCommand("dumpsys meminfo xyz.billybishop4.fleet.tv"))
+        File(dir,"ui-memory-after-navigation.txt").writeText(device.executeShellCommand("dumpsys meminfo xyz.billybishop4.fleet.tv.dev"))
         fun percentile(column:Int,p:Double):Double {
             val values=samples.map{it[column]}.sorted();return if(values.isEmpty())0.0 else values[((values.size-1)*p).toInt()]/1e6
         }

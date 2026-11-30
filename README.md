@@ -8,8 +8,9 @@ and Media3 ExoPlayer; no JavaScript UI or alternate playback engine.
 
 **0.14.1 · version code 18 · Android 7.0 / API 24 or later**
 
-This source matches the APK installed on the production TV. The application ID
-remains `xyz.billybishop4.fleet.tv` so existing installations can update in place.
+This source matches the APK installed on the production TV. The fork's
+application ID is `xyz.billybishop4.fleet.tv.dev`, so fork builds install
+side-by-side with the upstream app instead of replacing it.
 The app and launcher are named **777tv**.
 
 [Production manifest](releases/0.14.1/production.json) records the APK checksum,
@@ -84,7 +85,7 @@ Install on an explicitly selected emulator or TV:
 
 ```sh
 adb -s emulator-5554 install -r app/build/outputs/apk/release/app-release.apk
-adb -s emulator-5554 shell am start -n xyz.billybishop4.fleet.tv/.MainActivity
+adb -s emulator-5554 shell am start -n xyz.billybishop4.fleet.tv.dev/xyz.billybishop4.fleet.tv.MainActivity
 ```
 
 ## Tests and verification
