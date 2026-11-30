@@ -60,18 +60,18 @@ interface ActiveAccountStore {
 }
 
 /**
- * Multi-account grouping, least-frequently-used (LFU) selection and
- * failover ordering for Stalker profiles that share one portal host.
+ * Multi-account grouping, least-frequently-used (LFU) failover
+ * ordering and the per-host active account for Stalker profiles that
+ * share one portal host.
  *
- * Selection policy: ascending usage count, ties broken by
+ * Failover candidate policy: ascending usage count, ties broken by
  * least-recently-used (smallest lastUsed), remaining ties keep the
  * stored profile order (stable sort) — so the most-used account is
- * deliberately the last resort. Counts are cumulative with no decay:
- * LFU self-balances as the least-used account is picked until its
- * count catches up. An account whose last authorization failure is
- * less than [COOLDOWN_MS] old sorts after every non-cooling sibling
- * (still in LFU order among the cooling ones): cooldown
- * deprioritizes, it never hard-excludes.
+ * deliberately the last resort. Counts are cumulative with no decay.
+ * An account whose last authorization failure is less than
+ * [COOLDOWN_MS] old sorts after every non-cooling sibling (still in
+ * LFU order among the cooling ones): cooldown deprioritizes, it
+ * never hard-excludes.
  *
  * Group construction dedupes by normalized MAC within a host group
  * (first in stored order wins), so profiles created before the
@@ -79,13 +79,19 @@ interface ActiveAccountStore {
  * identical-twin failover pass.
  *
  * The active account per host group is sticky within a session: it
- * changes only on a cold-start re-pick, an explicit selection
- * ([markActive]), or a failover success — never merely because its
- * usage count rose past a sibling's mid-session.
+ * changes only on startup selection ([selectStartupActive]), an
+ * explicit selection ([markActive]), or a failover success — never
+ * merely because its usage count rose past a sibling's mid-session.
+ * Startup selection is unconditional: each group's active account is
+ * reset to the group default (see [groupDefault]) at process start,
+ * even while the default is inside its cooldown — selection among
+ * siblings is reactive only and begins when an operation actually
+ * hits an auth-class error on the serving account.
  */
 class StalkerAccounts(
     private val store: ActiveAccountStore,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val defaultProviderId: () -> String? = { null },
 ) {
     /** Guards every read-modify-write of the persisted maps, so concurrent Repository operations cannot lose a usage increment or race the active record. */
     private val lock = Any()
@@ -123,7 +129,17 @@ class StalkerAccounts(
         return failed in 1..now && now - failed < COOLDOWN_MS
     }
 
-    /** [group] in selection order: non-cooling siblings in LFU order first, then cooling siblings in LFU order. */
+    /**
+     * The group's default account: the app's default provider (the id
+     * [defaultProviderId] supplies, matching FleetModel's notion of the
+     * default profile) when it belongs to the group, else the
+     * earliest-created profile in the group — groups preserve the
+     * stored profile order, so that is the group's first member.
+     */
+    fun groupDefault(group: List<Provider>): Provider =
+        group.firstOrNull { it.id == defaultProviderId() } ?: group.first()
+
+    /** [group] in failover candidate order: non-cooling siblings in LFU order first, then cooling siblings in LFU order. Used only once an operation has failed on the serving account — never to pre-select at startup. */
     fun selectionOrder(group: List<Provider>): List<Provider> {
         val usage = store.usage()
         val now = nowMs()
@@ -137,12 +153,12 @@ class StalkerAccounts(
         return store.activeByHost()[key]
     }
 
-    /** The account an operation for [requested] resolves to: the recorded active if it is still in the group, else the selection-order pick. */
+    /** The account an operation for [requested] resolves to: the recorded active if it is still in the group, else the group default (active-account state being (re)initialized resolves to the default, never to a usage-based pick). */
     fun activeFor(providers: List<Provider>, requested: Provider): Provider {
         val group = groupFor(providers, requested)
         if (group.size == 1) return group.first()
         val recorded = recordedActiveId(providers, requested)
-        return group.firstOrNull { it.id == recorded } ?: selectionOrder(group).first()
+        return group.firstOrNull { it.id == recorded } ?: groupDefault(group)
     }
 
     /** Attempt order for one operation: the active account first, then the remaining siblings in selection order (healthy before cooling, most-used last within each partition). */
@@ -154,13 +170,18 @@ class StalkerAccounts(
     }
 
     /**
-     * Cold-start rotation, once per process: re-picks the active
-     * account for every multi-account host group by selection order
-     * and records the pick. Singletons are untouched.
+     * Startup selection, once per process: records each multi-account
+     * host group's default account (see [groupDefault]) as its active
+     * account. Unconditional by design — usage counts and cooldown
+     * stamps are NOT consulted, so a default inside its 12h cooldown
+     * still starts active; if it is genuinely dead, its first
+     * operation's auth error is what begins sibling selection.
+     * Returning to the default is not a switch: nothing here raises a
+     * switch event or notice. Singletons are untouched.
      */
-    fun rotateForColdStart(providers: List<Provider>) {
+    fun selectStartupActive(providers: List<Provider>) {
         synchronized(lock) {
-            groups(providers).filter { it.size > 1 }.forEach { group -> markActive(selectionOrder(group).first()) }
+            groups(providers).filter { it.size > 1 }.forEach { group -> markActive(groupDefault(group)) }
         }
     }
 

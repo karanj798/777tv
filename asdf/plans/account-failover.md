@@ -74,7 +74,8 @@ exists, but still tried when every other sibling is cooling or has
 failed in the same pass. A cooled-down account is better than no
 attempt; cooldown deprioritizes, it never hard-excludes.
 
-**Ordering** (used by both the cold-start pick and failover):
+**Ordering** (failover candidate order only — see the 2026-11-29
+amendment at the end of this document):
 non-cooling accounts first, then cooling ones; within each partition,
 ascending usage count, ties broken by least-recently-used (smallest
 lastUsed), remaining ties keep the stored profile order (stable sort).
@@ -91,15 +92,18 @@ Per host group, one profile is active, persisted in Store (key
 `active-provider-by-host`, hostKey → providerId, same JSON-map pattern).
 Operations initiated for ANY profile of a host resolve to the group's
 active profile at the Repository entry points. Resolution rule: the
-recorded active if it is still in the group, else the LFU pick.
+recorded active if it is still in the group, else the group default
+(see the amendment).
 
-- **Cold start:** FleetModel.init (once per process, before the first
-  section is entered) re-picks the active account for every
-  multi-account host by LFU and records it. Rotation never happens
-  mid-session: within a session the active account is sticky — it
-  changes only on failover or explicit selection, even if its usage
-  count rises past a sibling's during that session. The next cold start
-  re-picks by LFU.
+- **Startup (amended 2026-11-29):** FleetModel.init (once per process,
+  before the first section is entered) records each multi-account
+  group's DEFAULT account as its active account — unconditionally,
+  with no usage or cooldown consultation. Within a session the active
+  account is sticky — it changes only on failover or explicit
+  selection, even if its usage count rises past a sibling's during
+  that session. The next startup returns to the default again.
+  (Originally this bullet specified an LFU re-pick at cold start; the
+  amendment at the end of this document supersedes it.)
 - **Explicit selection (confirmed):** opening a specific profile
   (Route.Channels / Route.Vod via FleetModel.open) makes it the active
   one for its host and serves that profile regardless of LFU rank or
@@ -186,10 +190,10 @@ accounts, so defaulting on costs single-account users nothing and
 multi-account users get the protection without hunting for a switch.
 Flag OFF = behavior is exactly today's app, by construction:
 FleetModel builds the Repository with `accounts == null`, skips the
-cold-start pick and the selection marking — the pre-feature code path,
+startup selection and the selection marking — the pre-feature code path,
 not a branch inside it. Toggling the preference rebuilds the
-Repository; turning it on mid-session does not rotate (rotation is
-cold-start only).
+Repository; turning it on mid-session does not re-run startup
+selection (process start only).
 
 Account switches are VISIBLE, never silent:
 
@@ -200,10 +204,10 @@ Account switches are VISIBLE, never silent:
   provider-name headers Live and VOD already show name the serving
   account, and per-profile UI state (favorites, hidden categories)
   keys to it too.
-- An automatic switch — a failover inside an operation, or a
-  cold-start pick landing on a different account than the route asked
-  for — raises a one-shot notice naming the new account ("Switched to
-  account '<name>'"). The app has no Toast idiom today; the model
+- An automatic switch — a failover inside an operation — raises a
+  one-shot notice naming the new account ("Switched to account
+  '<name>'"). (Startup selection never raises it: returning to the
+  default at startup is not a switch — see the amendment.) The app has no Toast idiom today; the model
   exposes a one-shot `accountNotice` state and MainActivity shows it
   as an Android Toast and clears it. A failover during playback start
   raises the same notice from the playback success path (the returned
@@ -236,7 +240,7 @@ failover pass.
 
 - `AccountGroups.kt` (new): `portalHostKey`, `AccountUsage`,
   `ActiveAccountStore` interface, `StalkerAccounts` (grouping,
-  LFU ordering, active resolution, cold-start pick, failover order,
+  LFU ordering, active resolution, startup selection, failover order,
   markActive, noteServed).
 - `Store`: implements `ActiveAccountStore` over two prefs keys
   (`active-provider-by-host`, `account-usage`); `resetProviders()`
@@ -245,11 +249,12 @@ failover pass.
   (`stalkerProviders: () -> List<Provider> = { emptyList() }`,
   `accounts: StalkerAccounts? = null`) — every existing construction
   (app + tests) compiles unchanged, and a null `accounts` keeps today's
-  behavior exactly. Plus `rotateAccountsForColdStart(providers)` and
+  behavior exactly. Plus `selectStartupAccounts(providers)` (originally
+  `rotateAccountsForColdStart`; renamed by the amendment) and
   `noteProfileOpened(provider)` passthroughs for FleetModel.
 - `FleetModel`: both Repository constructions go through one private
   factory supplying `{ providers }` and `StalkerAccounts(store)`; init
-  calls the cold-start pick before entering the initial section;
+  calls the startup selection before entering the initial section;
   `open()` marks an explicitly opened Channels/Vod profile active;
   `removeProvider()` scrubs the removed id from both persisted maps.
 - `Stalker.kt`: the two exception classes and three throw-site swaps.
@@ -288,9 +293,12 @@ throttling costs a few real 2 s waits across the suite — accepted.
 `StalkerAccountsTest` (pure logic, in-memory store):
 - Grouping: bare domain vs fuller path group together; different port
   or different host do not; unparseable URL is a singleton.
-- Cold-start pick chooses the least-used sibling and skips the
-  most-used; equal counts pick the least-recently-used; no stats picks
-  the first sibling (baseline).
+- Startup selection picks the group default: the app default provider
+  when it belongs to the group, else the earliest-created profile —
+  regardless of usage counts; no stats picks the first sibling
+  (baseline); a previous session's failover pick is undone at startup.
+  (These replace the original cold-start LFU-pick expectations — see
+  the amendment.)
 - Failover order is ascending usage with the most-used last.
 - Explicit selection makes that profile active regardless of counts.
 - noteServed increments only the serving profile's count and refreshes
@@ -315,19 +323,27 @@ per MAC):
   error surfaces unchanged).
 - Usage increments only on successful service: an operation that fails
   on every account changes no counts.
-- Stickiness within a session: after the cold-start pick, repeated
-  operations stay on the picked account even once its count passes a
-  sibling's (no mid-session re-pick).
+- Stickiness within a session: after startup selection, repeated
+  operations stay on the default account even once its count passes a
+  sibling's (no mid-session re-pick). Startup selection records no
+  switch event.
+- Reactive selection (amendment): with the default carrying a fresh
+  cooldown stamp, startup still selects the default and records no
+  switch event; the first operation's denial then begins selection
+  and lands on the LFU-first healthy sibling (most-used never
+  attempted).
 - Single-account host behaves exactly as today (denial surfaces
   directly, same handshake counts as the bare client).
 
 Round-2 additions (confirmed decisions):
-- Cooldown: an account that failed 1h ago is skipped at the cold-start
-  pick even when it is the least-used; a failure 13h old is eligible
-  again; when every sibling is cooling, the LFU head is still picked;
-  in failover, a cooling sibling is ordered after the healthy ones and
-  is tried when they fail; a successful serve clears the failure
-  timestamp.
+- Cooldown: an account that failed 1h ago is ordered after healthy
+  siblings in failover candidate order even when it is the least-used;
+  a failure 13h old is eligible again; when every sibling is cooling,
+  the failover order still leads with the LFU head; in failover, a
+  cooling sibling is ordered after the healthy ones and is tried when
+  they fail; a successful serve clears the failure timestamp. Startup
+  ignores cooldown entirely (amendment): a cooling default still
+  starts active.
 - Metric: `channels()` answered from a fresh disk catalog cache does
   NOT increment (temp-dir cache fixture, QueryOptimizationTest style);
   a live catalog fetch increments exactly once.
@@ -410,3 +426,66 @@ e27fcf2 (round-2 review fixes); merged to main as 7639c28 and pushed.
   account — Live/VOD should keep working on the sibling with a
   "Switched to account" notice; the Settings toggle (Live TV page)
   turns the behavior off entirely.
+
+## Amendment (2026-11-29, post-ship): startup picks the default account; selection is reactive only
+
+Karan, after live testing the shipped build:
+
+> "On startup we should pick default account."
+
+> "Then we should begin our account selection when we face an error."
+
+What he hit: the shipped cold-start LFU rotation re-picked the active
+account at every launch, so with a brand-new second account (0 serves)
+the app switched away from his main account at startup and fired the
+"Switched to account" toast before he had pressed anything.
+
+This amendment supersedes the cold-start rotation wherever the design
+above conflicts with it:
+
+- **Cold-start LFU rotation is removed** (`rotateForColdStart` /
+  `rotateAccountsForColdStart` and their call sites). Startup never
+  re-picks by usage.
+- **Group default:** a host group's default account is the app's
+  existing default provider — FleetModel's `defaultProfile` notion:
+  the stalker profile whose id is `Preferences.defaultProfileId`,
+  falling back to the first stalker profile overall — when that
+  provider belongs to the group; otherwise the earliest-created
+  profile in the group (profiles have no creation timestamp; the
+  Store list order is the creation order). Implemented as
+  `StalkerAccounts.groupDefault`, fed by a `defaultProviderId` lambda
+  wired from FleetModel's preferences — no parallel state.
+- **Startup selection is unconditional:** FleetModel.init records the
+  group default as each multi-account group's active account, even
+  when the default carries a fresh 12h cooldown stamp. No sibling is
+  pre-selected for any reason (this drops the earlier considered
+  cooldown-at-startup exception). `activeFor`'s no-record fallback
+  resolves to the group default as well, so (re)initialized
+  active-account state always means the default.
+- **Selection is reactive only:** the LFU-ordered, cooldown-aware
+  pass over siblings begins only when an operation actually hits an
+  auth-class error on the serving account, per the unchanged failover
+  triggers. Cooldown still orders candidates during that pass; the
+  default's own stamp does not exclude it from being the failing
+  incumbent (it is attempted first, pays its single bounded re-auth
+  on an exhausted-auth failure, then selection proceeds). If the
+  default serves successfully, nothing changes — no hop-back logic
+  exists or is needed mid-session, and the next startup simply
+  selects the default again.
+- **Returning to the default at startup is not a switch:** startup
+  selection only writes the persisted active record; it raises no
+  switch event and no toast. The "Switched to account" notice remains
+  for failover-driven switches during use only.
+- **Unchanged:** failover triggers (auth-class only), failover order
+  (LFU, most-used last, cooldown-deprioritized), in-session
+  stickiness, usage counting (successful established answers),
+  duplicate host+MAC validation, the Settings flag (off = pre-feature
+  behavior), and explicit profile open serving that profile for the
+  session.
+
+Tests amended accordingly: cold-start-pick expectations replaced by
+startup-default expectations (both definition branches: app default
+in group, earliest-created fallback), startup with the default in
+cooldown selects the default, startup records no switch event, the
+first-operation error then drives selection to the LFU-first healthy
+sibling, and failover order / mid-session stickiness are unchanged.

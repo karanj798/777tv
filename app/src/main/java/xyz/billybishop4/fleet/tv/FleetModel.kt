@@ -77,7 +77,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     var repository by state(makeRepository()); private set
     /** The one Repository factory: every construction gets the live profile list and — only while the account-failover preference is on — the account-grouping store, so flag-off is the pre-feature code path by construction. */
     private fun makeRepository(): Repository = Repository(addons, stalkerCatalogCache = store.stalkerCatalogCache(),
-        stalkerProviders = { providers }, accounts = if (preferences.accountFailover) StalkerAccounts(store) else null)
+        stalkerProviders = { providers }, accounts = if (preferences.accountFailover) StalkerAccounts(store, defaultProviderId = { preferences.defaultProfileId }) else null)
     /** One-shot notice naming the account an automatic switch landed on; MainActivity shows it as a Toast and clears it. */
     var accountNotice by state<String?>(null); private set
     fun noteAccountSwitch(p: Provider) { accountNotice = "Switched to account '${p.name}'" }
@@ -134,7 +134,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     val defaultProfile: Provider? get() = providers.firstOrNull { it.kind == "stalker" && it.id == preferences.defaultProfileId }
         ?: providers.firstOrNull { it.kind == "stalker" }
     init {
-        repository.rotateAccountsForColdStart(providers)
+        repository.selectStartupAccounts(providers)
         when (initialSection) {
             Section.LIVE -> enterLive()
             Section.VOD -> enterVod()
@@ -529,7 +529,8 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         preferences = Preferences.decode(value.json()); store.preferences(preferences)
         // Flipping the failover flag rebuilds the Repository so the new
         // construction (accounts present or null) takes effect at once;
-        // turning it on mid-session does not rotate (cold-start only).
+        // turning it on mid-session does not re-run startup selection
+        // (process start only).
         if (preferences.accountFailover != failoverWas) repository = makeRepository()
         if (!preferences.vodEnabled) {
             val scrubbed = history.map(::scrubVodLocation)

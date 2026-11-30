@@ -79,32 +79,46 @@ class StalkerAccountsTest {
         assertEquals(2, accounts.groups(listOf(a, b)).size)
     }
 
-    @Test fun `cold start pick chooses the least used and skips the most used`() {
+    @Test fun `startup selects the earliest created profile as the group default regardless of usage`() {
         val store = AccountsMemoryStore()
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
         val c = provider("c", "http://portal.example/c/")
+        // Usage would LFU-pick b; startup ignores usage entirely.
         store.usageMap = mapOf("a" to AccountUsage(10, 100), "b" to AccountUsage(2, 900), "c" to AccountUsage(5, 500))
         val accounts = accounts(store)
-        accounts.rotateForColdStart(listOf(a, b, c))
-        assertEquals("b", store.active["http://portal.example:80"])
-        assertEquals("b", accounts.activeFor(listOf(a, b, c), a).id)
+        accounts.selectStartupActive(listOf(a, b, c))
+        assertEquals("a", store.active["http://portal.example:80"])
+        assertEquals("a", accounts.activeFor(listOf(a, b, c), a).id)
     }
 
-    @Test fun `cold start with equal counts picks the least recently used`() {
+    @Test fun `startup selects the app default provider when it belongs to the group`() {
         val store = AccountsMemoryStore()
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
-        store.usageMap = mapOf("a" to AccountUsage(3, 500), "b" to AccountUsage(3, 100))
-        accounts(store).rotateForColdStart(listOf(a, b))
+        // a is earlier AND less used; the app default (b) still wins.
+        store.usageMap = mapOf("a" to AccountUsage(0, 0), "b" to AccountUsage(3, 100))
+        val accounts = StalkerAccounts(store, nowMs = { 1_000L }, defaultProviderId = { "b" })
+        accounts.selectStartupActive(listOf(a, b))
         assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals("b", accounts.activeFor(listOf(a, b), a).id)
     }
 
-    @Test fun `cold start with no stats picks the first sibling`() {
+    @Test fun `startup with no stats selects the first sibling`() {
         val store = AccountsMemoryStore()
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
-        accounts(store).rotateForColdStart(listOf(a, b))
+        accounts(store).selectStartupActive(listOf(a, b))
+        assertEquals("a", store.active["http://portal.example:80"])
+    }
+
+    @Test fun `startup undoes a failover pick from a previous session by returning to the default`() {
+        val store = AccountsMemoryStore()
+        val a = provider("a", "http://portal.example/c/")
+        val b = provider("b", "http://portal.example/c/")
+        // Last session failed over to b and recorded it active.
+        store.active = mapOf("http://portal.example:80" to "b")
+        accounts(store).selectStartupActive(listOf(a, b))
         assertEquals("a", store.active["http://portal.example:80"])
     }
 
@@ -115,8 +129,10 @@ class StalkerAccountsTest {
         val c = provider("c", "http://portal.example/c/")
         store.usageMap = mapOf("a" to AccountUsage(5, 100), "b" to AccountUsage(9, 100), "c" to AccountUsage(1, 100))
         val accounts = accounts(store)
-        // No recorded active: the LFU pick (c) leads, then ascending usage, most-used (b) last.
-        assertEquals(listOf("c", "a", "b"), accounts.failoverOrder(listOf(a, b, c), a).map { it.id })
+        // No recorded active: the group default (a, earliest created) is the
+        // incumbent and leads; the remaining siblings follow in ascending
+        // usage, most-used (b) last.
+        assertEquals(listOf("a", "c", "b"), accounts.failoverOrder(listOf(a, b, c), a).map { it.id })
         // A recorded active leads regardless of its count; the rest stay in LFU order.
         store.active = mapOf("http://portal.example:80" to "a")
         assertEquals(listOf("a", "c", "b"), accounts.failoverOrder(listOf(a, b, c), b).map { it.id })
@@ -133,30 +149,34 @@ class StalkerAccountsTest {
         assertEquals("b", accounts.failoverOrder(listOf(a, b), a).first().id)
     }
 
-    @Test fun `a recorded active that left the group falls back to the lfu pick`() {
+    @Test fun `a recorded active that left the group falls back to the group default`() {
         val store = AccountsMemoryStore()
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
         store.active = mapOf("http://portal.example:80" to "gone")
+        // b is the least used; resolution still falls back to the default (a).
         store.usageMap = mapOf("a" to AccountUsage(7, 100), "b" to AccountUsage(1, 100))
-        assertEquals("b", accounts(store).activeFor(listOf(a, b), a).id)
+        assertEquals("a", accounts(store).activeFor(listOf(a, b), a).id)
     }
 
     // ---- Cooldown (round 2) ----
 
     private val hourMs = 60L * 60 * 1000
 
-    @Test fun `an account that failed an hour ago is skipped at the cold start pick even when least used`() {
+    @Test fun `startup selects the default even while it is cooling down`() {
         val store = AccountsMemoryStore()
         val now = 100 * hourMs
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
-        // a is the least used but failed 1h ago (cooling); b is the most used and healthy.
+        // a is the default (earliest) and the least used, but failed 1h ago
+        // (cooling); b is the most used and healthy.
         store.usageMap = mapOf("a" to AccountUsage(0, 0, now - hourMs), "b" to AccountUsage(10, 500))
         val accounts = accounts(store, now = { now })
+        // Failover candidate order still deprioritizes the cooling account…
         assertEquals(listOf("b", "a"), accounts.selectionOrder(listOf(a, b)).map { it.id })
-        accounts.rotateForColdStart(listOf(a, b))
-        assertEquals("b", store.active["http://portal.example:80"])
+        // …but startup is unconditional: the default starts active anyway.
+        accounts.selectStartupActive(listOf(a, b))
+        assertEquals("a", store.active["http://portal.example:80"])
     }
 
     @Test fun `a failure exactly at the cooldown boundary is no longer cooling`() {
@@ -168,7 +188,7 @@ class StalkerAccountsTest {
         store.usageMap = mapOf("a" to AccountUsage(0, 0, now - StalkerAccounts.COOLDOWN_MS), "b" to AccountUsage(10, 500))
         val accounts = accounts(store, now = { now })
         assertEquals(listOf("a", "b"), accounts.selectionOrder(listOf(a, b)).map { it.id })
-        accounts.rotateForColdStart(listOf(a, b))
+        accounts.selectStartupActive(listOf(a, b))
         assertEquals("a", store.active["http://portal.example:80"])
     }
 
@@ -180,11 +200,11 @@ class StalkerAccountsTest {
         store.usageMap = mapOf("a" to AccountUsage(0, 0, now - 13 * hourMs), "b" to AccountUsage(10, 500))
         val accounts = accounts(store, now = { now })
         assertEquals(listOf("a", "b"), accounts.selectionOrder(listOf(a, b)).map { it.id })
-        accounts.rotateForColdStart(listOf(a, b))
+        accounts.selectStartupActive(listOf(a, b))
         assertEquals("a", store.active["http://portal.example:80"])
     }
 
-    @Test fun `when every sibling is cooling the lfu head is still picked`() {
+    @Test fun `when every sibling is cooling the failover order still leads with the lfu head and startup still picks the default`() {
         val store = AccountsMemoryStore()
         val now = 100 * hourMs
         val a = provider("a", "http://portal.example/c/")
@@ -192,11 +212,11 @@ class StalkerAccountsTest {
         store.usageMap = mapOf("a" to AccountUsage(5, 100, now - hourMs), "b" to AccountUsage(2, 100, now - 2 * hourMs))
         val accounts = accounts(store, now = { now })
         assertEquals(listOf("b", "a"), accounts.selectionOrder(listOf(a, b)).map { it.id })
-        accounts.rotateForColdStart(listOf(a, b))
-        assertEquals("b", store.active["http://portal.example:80"])
-        // The no-recorded-active fallback is the same selection-order head.
+        accounts.selectStartupActive(listOf(a, b))
+        assertEquals("a", store.active["http://portal.example:80"])
+        // The no-recorded-active fallback is the group default, not the LFU head.
         store.active = emptyMap()
-        assertEquals("b", accounts.activeFor(listOf(a, b), a).id)
+        assertEquals("a", accounts.activeFor(listOf(a, b), a).id)
     }
 
     @Test fun `failover order places a cooling sibling after the healthy ones`() {

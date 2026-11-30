@@ -249,22 +249,56 @@ class StalkerAccountFailoverTest {
         assertTrue(store.usageMap.values.all { it.count == 0L })
     }
 
-    @Test fun `the cold start pick sticks for the whole session even as its count passes a sibling`() = runBlocking {
+    @Test fun `the startup default sticks for the whole session even as its count passes a sibling`() = runBlocking {
         val portal = FakePortal()
         val store = FailoverMemoryStore()
         val a = account("a", macA); val b = account("b", macB)
-        store.usageMap = mapOf("a" to AccountUsage(5, 100), "b" to AccountUsage(0, 0))
+        store.usageMap = mapOf("a" to AccountUsage(0, 0), "b" to AccountUsage(5, 100))
         val repo = repository(portal, store, listOf(a, b))
-        repo.rotateAccountsForColdStart(listOf(a, b))
-        assertEquals("b", store.active["http://portal.example:80"])
+        // Startup selects the default (a, earliest created) — not the LFU pick.
+        repo.selectStartupAccounts(listOf(a, b))
+        assertEquals("a", store.active["http://portal.example:80"])
+        // Startup selection is not a switch: no event is recorded.
+        assertNull(repo.consumeAccountSwitch())
 
-        // Seven serves take b's count (7) past a's (5); no mid-session re-pick happens.
+        // Seven serves take a's count (7) past b's (5); no mid-session re-pick happens.
         repeat(7) { assertEquals(listOf("10"), repo.channels(a).map { it.id }) }
-        assertEquals(0, portal.attempts(macA))
-        assertEquals(1, portal.handshakes(macB))
-        assertEquals(7L, store.usageMap["b"]?.count)
-        assertEquals(5L, store.usageMap["a"]?.count)
-        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals(0, portal.attempts(macB))
+        assertEquals(1, portal.handshakes(macA))
+        assertEquals(7L, store.usageMap["a"]?.count)
+        assertEquals(5L, store.usageMap["b"]?.count)
+        assertEquals("a", store.active["http://portal.example:80"])
+    }
+
+    @Test fun `a default in cooldown still starts active and the first operations error begins selection`() = runBlocking {
+        val portal = FakePortal()
+        portal.modes[macA] = Mode.DENIED
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB); val c = account("c", macC)
+        // The default (a) carries a fresh cooldown stamp from a failure
+        // moments ago; b is the most-used healthy sibling, c the less-used.
+        store.usageMap = mapOf(
+            "a" to AccountUsage(0, 0, System.currentTimeMillis()),
+            "b" to AccountUsage(9, 100),
+            "c" to AccountUsage(2, 100),
+        )
+        val repo = repository(portal, store, listOf(a, b, c))
+
+        // Startup is unconditional: the cooling default is selected, no
+        // sibling is pre-picked, and no switch event is recorded.
+        repo.selectStartupAccounts(listOf(a, b, c))
+        assertEquals("a", store.active["http://portal.example:80"])
+        assertNull(repo.consumeAccountSwitch())
+
+        // The first operation hits the denial on the incumbent default;
+        // only now does selection begin — LFU-first healthy sibling (c)
+        // serves, the most-used (b) is never attempted.
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertEquals(1, portal.handshakes(macA))
+        assertEquals(1, portal.handshakes(macC))
+        assertEquals(0, portal.attempts(macB))
+        assertEquals("c", store.active["http://portal.example:80"])
+        assertEquals("c", repo.consumeAccountSwitch()?.id)
     }
 
     @Test fun `a single account host surfaces a denial directly with bare client handshake counts`() = runBlocking {

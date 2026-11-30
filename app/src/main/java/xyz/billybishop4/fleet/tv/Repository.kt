@@ -125,8 +125,8 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         }
         throw denial ?: authFailure ?: error("No account attempted")
     }
-    /** Cold-start LFU rotation over the app's current profiles; a no-op without account grouping. */
-    fun rotateAccountsForColdStart(providers: List<Provider>) { accounts?.rotateForColdStart(providers) }
+    /** Startup account selection over the app's current profiles: each host group's default becomes its active account; a no-op without account grouping. */
+    fun selectStartupAccounts(providers: List<Provider>) { accounts?.selectStartupActive(providers) }
     /** An explicitly opened profile becomes its host group's active account; a no-op without account grouping. */
     fun noteProfileOpened(provider: Provider) { if (provider.kind == "stalker") accounts?.markActive(provider) }
     /**
