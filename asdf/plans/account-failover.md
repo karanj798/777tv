@@ -694,3 +694,29 @@ SHIPPED 2026-11-29. Branch feature/yield-on-token-theft: 96e993c
   StbEmu on the SAME account — 777tv should now hop to the second
   account with the "Switched to account" notice and StbEmu should
   keep playing (no more token tug-of-war).
+
+## Amendment 3 (2026-11-30, audit-gap closure): MAC edit resets the account record
+
+The ASDF confidence audit found spec §10's last housekeeping bullet
+unimplemented: "Editing a profile's MAC resets its usage count and
+failure stamp (it is effectively a new account)". `saveProvider`
+replaced the profile but never touched the persisted `account-usage`
+record, so a MAC-swapped profile silently inherited the old account's
+LFU usage count and any live 12h cooldown stamp.
+
+- Fix: `StalkerAccounts.resetIfMacChanged(previous, updated)` drops
+  the profile's whole usage record when the normalized MAC differs
+  (the duplicate guard's comparison — a respelling does not reset).
+  `FleetModel.saveProvider` calls it on the edit path only; new
+  profiles have no record. FleetModel now shares one
+  `StalkerAccounts` instance between `makeRepository` and the save
+  path, so the reset serializes on the same lock as Repository
+  accounting.
+- Reviews: @code-reviewer APPROVE (one minor — sibling-isolation
+  assertion — applied), @security-reviewer PASS.
+- Tests: three new cases in `StalkerAccountsTest` (change resets,
+  unchanged/respelled preserves, reset profile leads LFU order as a
+  fresh account; sibling isolation pinned). Full suite 279 run / 46
+  failures, set-identical to the environmental baseline.
+- Change label: fix: editing a profile's MAC resets its usage count
+  and failure stamp (spec §10).
