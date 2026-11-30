@@ -76,7 +76,12 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
         body.add(a.text("Connection", 13f, MUTED, true)); body.gap(10)
         field("Portal URL", { it.url }, { p, v -> p.copy(url = v) }, required = true, target = body, hint = "http://provider.example/stalker_portal/")
         inputs["Portal URL"]?.apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; nextFocusUpId = save.id }
-        field("MAC address", { it.mac }, { p, v -> p.copy(mac = v) }, required = true, target = body, hint = "00:1A:79:00:00:00")
+        buildServerSuggestions()
+        val macRow = a.row()
+        field("MAC address", { it.mac }, { p, v -> p.copy(mac = v) }, required = true, target = macRow, hint = "00:1A:79:00:00:00")
+        (macRow.getChildAt(0) as LinearLayout).layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        macRow.button(a.action("Generate", "Generate a random MAC address") { fillRandomMac() })
+        body.add(macRow)
         inputs["MAC address"]?.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         field("Profile name (optional)", { it.name }, { p, v -> p.copy(name = v) }, target = body, hint = "A name for this profile")
         body.add(vodCheckbox, width = -2); body.gap(14)
@@ -110,6 +115,42 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
         field("Timezone (optional)", { it.timezone }, { p, v -> p.copy(timezone = v) }, hint = "America/Los_Angeles")
         inputs["Timezone (optional)"]?.nextFocusDownId = save.id
     }
+    /**
+     * Known-server suggestions directly under the Portal URL field:
+     * one button per known portal, decrypted in memory for this form's
+     * lifetime only (see ServerSuggestions.kt). Tapping one fills the
+     * Portal URL field — nothing is fetched, and the filled value
+     * stays editable. The row sits between the URL and MAC fields, so
+     * D-pad traversal reaches it right after the URL field.
+     */
+    private fun buildServerSuggestions() {
+        val row = a.row()
+        for (suggestion in serverSuggestions()) {
+            val chip = a.action(suggestion.label, "Use the ${suggestion.label} portal address") {
+                inputs["Portal URL"]?.apply { setText(suggestion.url); setSelection(text.length) }
+            }.apply { textSize = 16f }
+            row.button(chip)
+        }
+        body.add(row); body.gap(4)
+    }
+
+    /**
+     * Fills the MAC field with a generated address under the MAG OUI,
+     * avoiding the MACs of the other profiles in this portal's host
+     * group (all other profiles when the URL has no parseable host).
+     * Setting the field text routes through the field's watcher, so
+     * the draft updates exactly as if the user typed it.
+     */
+    private fun fillRandomMac() {
+        val draft = m.providerDraft ?: return
+        val key = portalGroupKey(draft.url)
+        val others = m.providers.filter { it.kind == "stalker" && it.id != draft.id }
+        val taken = if (key != null) others.filter { portalGroupKey(it.url) == key }.map { it.mac }.toSet()
+            else others.map { it.mac }.toSet()
+        val mac = MacAddresses.randomMacAddress(MacAddresses.secureSource, taken)
+        inputs["MAC address"]?.apply { setText(mac); setSelection(text.length) }
+    }
+
     private var importInput: EditText? = null
 
     /**
