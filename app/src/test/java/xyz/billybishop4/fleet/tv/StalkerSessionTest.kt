@@ -301,7 +301,8 @@ class StalkerSessionTest {
         val portal = FakePortal()
         portal.forcedBody = ""
         val (client, _) = client(portal)
-        try { client.vodList(provider(), "3", "*", 1); fail("Empty-reply portal accepted") } catch (_: UserMessage) { }
+        try { client.vodList(provider(), "3", "*", 1); fail("Empty-reply portal accepted") }
+        catch (e: UserMessage) { assertTrue(e.message.orEmpty().contains("Portal authorization failed")) }
         assertEquals(2, portal.handshakes)
     }
 
