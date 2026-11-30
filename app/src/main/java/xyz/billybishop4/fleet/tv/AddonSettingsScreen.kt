@@ -102,10 +102,11 @@ internal class AddonSettingsScreen(private val a: MainActivity) : NativeScreen {
                 minimumHeight = a.dp(64); setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10))
                 background = a.focusBackground()
                 addView(a.column().apply {
-                    add(a.text(name, 15f, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-                    gap(4); add(a.text(listOf(if (addon.enabled) "Enabled" else "Disabled",capabilityLabel(addon)).filter{it.isNotEmpty()}.joinToString(" · "),12f,MUTED))
+                    setDuplicateParentStateEnabled(true)
+                    add(a.text(name, 15f, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; focusAwareText() })
+                    gap(4); add(a.text(listOf(if (addon.enabled) "Enabled" else "Disabled",capabilityLabel(addon)).filter{it.isNotEmpty()}.joinToString(" · "),12f,MUTED).apply { focusAwareText(muted = true) })
                 }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(a.text("Options  ›", 13f, MUTED), LinearLayout.LayoutParams(-2, -2).apply { marginStart = a.dp(16) })
+                addView(a.text("Options  ›", 13f, MUTED).apply { focusAwareText(muted = true) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = a.dp(16) })
                 setOnClickListener { if (!m.busy) options(addon) }
             }
             rows.add(row); rows.gap(4)

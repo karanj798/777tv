@@ -24,11 +24,26 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
     // The one global VOD flag (Preferences.vodEnabled), edited here during setup and in Settings → Appearance.
     private val vodCheckbox = CheckBox(a).apply {
         text = "Display VOD"; contentDescription = "Display VOD"; tag = "checkbox:Display VOD"
-        textSize = 16f; setTextColor(WHITE); background = a.focusBackground()
+        textSize = 16f; background = a.focusBackground()
+        // Label and check tint must stay visible on the theme's focus
+        // fill (a white pill under TiviMate). Focused/pressed resolve to
+        // the theme's on-focus tokens; under Default focusText == WHITE
+        // and focusMuted == MUTED, so every state matches today's colors
+        // and the checked/unchecked tint semantics are unchanged.
+        val theme = ThemeState.current
+        setTextColor(android.content.res.ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+            intArrayOf(theme.focusText, theme.focusText, WHITE)))
         setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10))
         buttonTintList = android.content.res.ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(WHITE, MUTED))
+            arrayOf(
+                intArrayOf(android.R.attr.state_focused, android.R.attr.state_checked),
+                intArrayOf(android.R.attr.state_pressed, android.R.attr.state_checked),
+                intArrayOf(android.R.attr.state_focused),
+                intArrayOf(android.R.attr.state_pressed),
+                intArrayOf(android.R.attr.state_checked),
+                intArrayOf()),
+            intArrayOf(theme.focusText, theme.focusText, theme.focusMuted, theme.focusMuted, WHITE, MUTED))
         isChecked = m.preferences.vodEnabled
         setOnCheckedChangeListener { _, checked ->
             if (!vodSyncing) m.updatePreferences(m.preferences.copy(vodEnabled = checked))

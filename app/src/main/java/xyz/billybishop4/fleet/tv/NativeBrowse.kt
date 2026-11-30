@@ -343,9 +343,9 @@ private fun streamPresentation(s:Stream):StreamPresentation {
 
 private class StreamCard(private val a:MainActivity,onFocus:(Stream)->Unit,open:(Stream)->Unit):LinearLayout(a) {
     private var stream:Stream?=null
-    private val name=a.text("",16f,bold=true)
-    private val detail=a.text("",13f,MUTED).apply { ellipsize=TextUtils.TruncateAt.END }
-    private val filename=a.text("",12f,MUTED).apply { maxLines=1;ellipsize=TextUtils.TruncateAt.END }
+    private val name=a.text("",16f,bold=true).apply { focusAwareText() }
+    private val detail=a.text("",13f,MUTED).apply { ellipsize=TextUtils.TruncateAt.END;focusAwareText(muted=true) }
+    private val filename=a.text("",12f,MUTED).apply { maxLines=1;ellipsize=TextUtils.TruncateAt.END;focusAwareText(muted=true) }
     private val detailGap=Space(a)
     private val fileGap=Space(a)
     init {
