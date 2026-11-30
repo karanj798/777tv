@@ -61,10 +61,14 @@ data class VodMovie(val id: String, val name: String, val command: String, val p
 data class VodPage(val movies: List<VodMovie>, val totalItems: Int, val pageSize: Int)
 /**
  * One locally stored VOD favorite: a snapshot of the title's list row,
- * kept per provider because VOD rows are paged — an id alone could not
- * render the favorites list without refetching the catalog. Favorites
- * are local only (Karan's call, 2026-11-28): nothing here is ever sent
- * to the portal. The snapshot carries every field the UI, playback and
+ * kept per provider group because VOD rows are paged — an id alone
+ * could not render the favorites list without refetching the catalog.
+ * [providerId] carries the scope the favorite belongs to: since the
+ * domain-grouping feature that is the profile's hostname group key
+ * (see [providerGroupKey]), so every account of the group shares the
+ * favorite; the JSON key keeps its historical name. Favorites are
+ * local only (Karan's call, 2026-11-28): nothing here is ever sent to
+ * the portal. The snapshot carries every field the UI, playback and
  * drill-down need, so a favorite behaves exactly like its browse row.
  */
 data class VodFavorite(val providerId: String, val movie: VodMovie) {
@@ -99,14 +103,14 @@ fun decodeVodMovie(j: JSONObject): VodMovie? {
         hasFiles = if (j.has("hasFiles") && !j.isNull("hasFiles")) j.optBoolean("hasFiles") else null,
     )
 }
-/** Symmetric favorite toggle: a present (provider, movie) entry is removed, an absent one is appended as a snapshot. Other providers' entries never move. */
-fun toggleVodFavorite(list: List<VodFavorite>, providerId: String, movie: VodMovie): List<VodFavorite> =
-    if (list.any { it.providerId == providerId && it.movie.id == movie.id })
-        list.filterNot { it.providerId == providerId && it.movie.id == movie.id }
-    else list + VodFavorite(providerId, movie)
-/** One provider's favorited movies, in the order they were favorited. */
-fun vodFavoritesFor(list: List<VodFavorite>, providerId: String): List<VodMovie> =
-    list.filter { it.providerId == providerId }.map { it.movie }
+/** Symmetric favorite toggle: a present (scope, movie) entry is removed, an absent one is appended as a snapshot. Other scopes' entries never move. */
+fun toggleVodFavorite(list: List<VodFavorite>, scope: String, movie: VodMovie): List<VodFavorite> =
+    if (list.any { it.providerId == scope && it.movie.id == movie.id })
+        list.filterNot { it.providerId == scope && it.movie.id == movie.id }
+    else list + VodFavorite(scope, movie)
+/** One scope's favorited movies, in the order they were favorited. */
+fun vodFavoritesFor(list: List<VodFavorite>, scope: String): List<VodMovie> =
+    list.filter { it.providerId == scope }.map { it.movie }
 /** How selecting a VOD list row proceeds: play in place, pick an episode from the row's flat episode list first, or drill into seasons/episodes/files. */
 enum class VodRowFlow { PLAY, EPISODE_PICKER, DRILL }
 /** Which level of a series drill-down a VodDetailRow belongs to, from the portal's own row flags. */

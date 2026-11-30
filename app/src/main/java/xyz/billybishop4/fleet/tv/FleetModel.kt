@@ -107,10 +107,13 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     var connectionStatus by state<String?>(null); private set
     var providerDraft by state<Provider?>(null); private set
     private var providerDraftIsNew = true
-    var favorites by state(store.favorites()); private set
-    var vodFavorites by state(store.vodFavorites()); private set
-    var hiddenCategories by state(store.hiddenCategories().filterKeys { id -> providers.any { it.id == id } }); private set
-    var hiddenVodCategories by state(store.hiddenVodCategories().filterKeys { id -> providers.any { it.id == id } }); private set
+    var favorites by state(migratedFavorites()); private set
+    var vodFavorites by state(migratedVodFavorites()); private set
+    var hiddenCategories by state(migratedHiddenCategories()); private set
+    /** Group-scoped VOD hidden categories (hostname group key → normalized titles); see [legacyHiddenVodCategories] for the pre-migration store. */
+    var hiddenVodCategories by state(store.hiddenVodGroupCategories().filterKeys { key -> providers.any { providerGroupKey(it) == key } }); private set
+    /** The legacy per-profile, id-valued VOD hidden map, kept only until each profile's first VOD load translates it into the group store ([migrateLegacyVodHidden]). */
+    var legacyHiddenVodCategories by state(store.hiddenVodCategories()); private set
     var channelGroup by state("All channels")
     var channelQuery by state("")
     var onlyFavoriteChannels by state(false)
@@ -135,7 +138,35 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
 
     val defaultProfile: Provider? get() = providers.firstOrNull { it.kind == "stalker" && it.id == preferences.defaultProfileId }
         ?: providers.firstOrNull { it.kind == "stalker" }
+
+    // One-time, idempotent migrations from per-profile storage to
+    // hostname-group storage (see DomainMigration). Each reads the
+    // store once, converts, and writes back only when something moved.
+    private fun migratedFavorites(): Set<String> {
+        val stored = store.favorites()
+        val migrated = DomainMigration.favoriteKeys(stored, providers)
+        if (migrated != stored) store.favorites(migrated)
+        return migrated
+    }
+    private fun migratedVodFavorites(): List<VodFavorite> {
+        val stored = store.vodFavorites()
+        val migrated = DomainMigration.vodFavorites(stored, providers)
+        if (migrated != stored) store.vodFavorites(migrated)
+        return migrated
+    }
+    private fun migratedHiddenCategories(): Map<String, Set<String>> {
+        val stored = store.hiddenCategories()
+        val migrated = DomainMigration.hiddenLiveCategories(stored, providers)
+        if (migrated != stored) store.hiddenCategories(migrated)
+        return migrated.filterKeys { key -> providers.any { providerGroupKey(it) == key } }
+    }
+
     init {
+        // Re-key any legacy "scheme://host:port" active-account entries
+        // to hostname groups before startup selection reads the map.
+        val storedActive = store.activeByHost()
+        val migratedActive = DomainMigration.activeByHost(storedActive, providers)
+        if (migratedActive != storedActive) store.setActiveByHost(migratedActive)
         repository.selectStartupAccounts(providers)
         when (initialSection) {
             Section.LIVE -> enterLive()
@@ -522,7 +553,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         val valid = try { validateProvider(value) } catch (e: Exception) { error = e.message ?: "Check the provider settings."; return }
         request { repository.probe(valid); connectionStatus = "Connected" }
     }
-    fun providerEdited() { if (connectionStatus != null || busy) cancelLoad(); connectionStatus = null;error=null }
+    fun providerEdited() { if (connectionStatus != null || busy) cancelLoad(); connectionStatus = null;error=null;importStatus=null }
     fun editProviderDraft(value: Provider) {
         val previous = providerDraft
         if (value == previous) return
@@ -548,48 +579,129 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun toggleFavorite(provider: Provider, channel: Channel) {
-        val key = favoriteKey(provider.id, channel)
+        val key = favoriteKey(providerGroupKey(provider), channel)
         favorites = if (key in favorites) favorites - key else favorites + key
         store.favorites(favorites)
     }
-    /** Local VOD favorite toggle: applies the pure toggle and persists synchronously, like [toggleFavorite]. */
+    /** Local VOD favorite toggle: applies the pure toggle at the profile's group scope and persists synchronously, like [toggleFavorite]. */
     fun toggleVodFavorite(provider: Provider, movie: VodMovie) {
-        vodFavorites = toggleVodFavorite(vodFavorites, provider.id, movie)
+        vodFavorites = toggleVodFavorite(vodFavorites, providerGroupKey(provider), movie)
         store.vodFavorites(vodFavorites)
     }
-    fun setCategoryVisible(providerId: String, category: String, visible: Boolean) {
-        if (providers.none { it.id == providerId }) return
-        val hidden = hiddenCategories[providerId].orEmpty()
-        val updated = if (visible) hidden - category else hidden + category
+    /** Live category visibility is chosen per hostname group and stored by normalized title, so every account of the group shares it. */
+    fun setCategoryVisible(provider: Provider, category: String, visible: Boolean) {
+        val key = providerGroupKey(provider)
+        val hidden = hiddenCategories[key].orEmpty()
+        val title = normalizeCategoryTitle(category)
+        val updated = if (visible) hidden - title else hidden + title
         if (updated == hidden) return
-        hiddenCategories = if (updated.isEmpty()) hiddenCategories - providerId else hiddenCategories + (providerId to updated)
+        hiddenCategories = if (updated.isEmpty()) hiddenCategories - key else hiddenCategories + (key to updated)
         store.hiddenCategories(hiddenCategories)
-        if (!visible && (route as? Route.Channels)?.provider?.id == providerId && channelGroup == category) channelGroup = "All channels"
+        if (!visible && (route as? Route.Channels)?.provider?.let { providerGroupKey(it) } == key && normalizeCategoryTitle(channelGroup) == title) channelGroup = "All channels"
     }
-    fun showAllCategories(providerId: String) {
-        if (providerId !in hiddenCategories) return
-        hiddenCategories = hiddenCategories - providerId
+    fun showAllCategories(provider: Provider) {
+        val key = providerGroupKey(provider)
+        if (key !in hiddenCategories) return
+        hiddenCategories = hiddenCategories - key
         store.hiddenCategories(hiddenCategories)
     }
-    fun setVodCategoryVisible(providerId: String, categoryId: String, visible: Boolean) {
-        if (providers.none { it.id == providerId }) return
-        val hidden = hiddenVodCategories[providerId].orEmpty()
-        saveHiddenVodCategories(providerId, if (visible) hidden - categoryId else hidden + categoryId)
+    /** VOD category visibility: same group scope and normalized-title keying as Live. [categoryTitle] is the category's display title. */
+    fun setVodCategoryVisible(provider: Provider, categoryTitle: String, visible: Boolean) {
+        val key = providerGroupKey(provider)
+        val hidden = hiddenVodCategories[key].orEmpty()
+        val title = normalizeCategoryTitle(categoryTitle)
+        saveHiddenVodCategories(key, if (visible) hidden - title else hidden + title)
     }
-    fun showAllVodCategories(providerId: String) = saveHiddenVodCategories(providerId, emptySet())
+    fun showAllVodCategories(provider: Provider) = saveHiddenVodCategories(providerGroupKey(provider), emptySet())
 
-    private fun saveHiddenVodCategories(providerId: String, hidden: Set<String>) {
-        val updated = if (hidden.isEmpty()) hiddenVodCategories - providerId
-        else hiddenVodCategories + (providerId to hidden)
+    private fun saveHiddenVodCategories(key: String, hidden: Set<String>) {
+        val updated = if (hidden.isEmpty()) hiddenVodCategories - key
+        else hiddenVodCategories + (key to hidden)
         if (updated == hiddenVodCategories) return
         hiddenVodCategories = updated
-        store.hiddenVodCategories(updated)
+        store.hiddenVodGroupCategories(updated)
+    }
+
+    /**
+     * The lazy half of the VOD category migration: [provider]'s legacy
+     * hidden set holds portal category ids, which only a loaded
+     * category list can resolve. Called from VodScreen when the
+     * provider's categories arrive: the ids are translated to
+     * normalized titles, unioned into the group store, and the legacy
+     * entry is dropped. A provider whose VOD is never opened keeps its
+     * legacy entry untouched — inert, but never lost.
+     */
+    fun migrateLegacyVodHidden(provider: Provider, categories: List<VodCategory>) {
+        val legacy = legacyHiddenVodCategories[provider.id].orEmpty()
+        if (legacy.isEmpty()) return
+        val titles = DomainMigration.legacyVodHiddenTitles(legacy, categories)
+        if (titles.isNotEmpty()) {
+            val key = providerGroupKey(provider)
+            saveHiddenVodCategories(key, hiddenVodCategories[key].orEmpty() + titles)
+        }
+        legacyHiddenVodCategories = legacyHiddenVodCategories - provider.id
+        store.hiddenVodCategories(legacyHiddenVodCategories)
+    }
+
+    /** The bulk-import report for the provider form: how many accounts were added, then one problem per rejected line. Null until an import runs. */
+    var importStatus by state<String?>(null); private set
+
+    /**
+     * Imports a pasted collection of accounts (see [parseAccountImport])
+     * in one action. Every parsed line is validated exactly like a
+     * hand-typed profile and checked against the duplicate guard —
+     * against the saved profiles and against earlier lines of the same
+     * paste. Valid lines import together (one providers write);
+     * invalid or duplicate lines are reported by line number and block
+     * nothing. No network calls are made: nothing here touches the
+     * repository or test-connection.
+     */
+    fun importAccounts(text: String) {
+        if (providerStorageError) {
+            importStatus = "Saved providers could not be decrypted. Reset provider storage in Settings before adding a provider."
+            return
+        }
+        val parsed = parseAccountImport(text)
+        val problems = parsed.problems.toMutableList()
+        val takenNames = providers.mapTo(mutableSetOf()) { it.name }
+        val added = mutableListOf<Provider>()
+        var universe = providers
+        for (draft in parsed.drafts) {
+            val named = Provider(UUID.randomUUID().toString(), importAccountName(draft.url, draft.mac, takenNames), draft.url, mac = draft.mac)
+            try {
+                val provider = validateProvider(named)
+                duplicateAccount(universe, provider)?.let { existing ->
+                    throw UserMessage("This account already exists — \"${existing.name}\" uses the same server and MAC address.")
+                }
+                added += provider; universe = universe + provider
+            } catch (e: UserMessage) { problems += "Line ${draft.line}: ${e.message}" }
+              catch (e: IllegalArgumentException) { problems += "Line ${draft.line}: ${e.message}" }
+        }
+        if (added.isEmpty() && problems.isEmpty()) {
+            importStatus = "Nothing to import — paste one account per line: a portal address and a MAC address."
+            return
+        }
+        if (added.isNotEmpty()) {
+            try {
+                val updated = providers + added
+                store.providers(updated); providers = updated
+            } catch (_: Exception) {
+                importStatus = "Couldn't save the imported accounts on this device. Try again."
+                return
+            }
+            if (preferences.defaultProfileId.isBlank() || providers.none { it.id == preferences.defaultProfileId && it.kind == "stalker" })
+                makeDefaultProfile(added.first().id)
+        }
+        importStatus = buildString {
+            append(if (added.size == 1) "Imported 1 account." else "Imported ${added.size} accounts.")
+            problems.forEach { append('\n').append(it) }
+        }
     }
     fun clearHistory() { store.clearHistory(); progress = emptyList() }
     fun resetProviders() {
         try {
             store.resetProviders(); providers = emptyList(); providerStorageError = false; favorites = emptySet(); store.favorites(emptySet()); hiddenCategories = emptyMap(); providerDraft = null
-            hiddenVodCategories = emptyMap()
+            hiddenVodCategories = emptyMap(); legacyHiddenVodCategories = emptyMap(); vodFavorites = emptyList(); store.vodFavorites(emptyList())
             updatePreferences(preferences.copy(defaultProfileId = "")); channelProvider = null; channels = emptyList()
             for(i in history.indices)if(history[i].route is Route.Channels || history[i].route is Route.Vod || history[i].route is Route.EditProvider || (history[i].route as? Route.Player)?.watch?.live==true)
                 history[i]=Location(Route.Browse(Section.LIVE),Section.LIVE)
@@ -616,10 +728,11 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
             val usageMap = store.usage()
             if (id in usageMap) store.setUsage(usageMap - id)
             if (preferences.defaultProfileId == id) updatePreferences(preferences.copy(defaultProfileId = providers.firstOrNull { it.kind == "stalker" }?.id.orEmpty()))
-            favorites = favorites.filterNot { it.startsWith("$id/") }.toSet(); store.favorites(favorites)
-            vodFavorites = vodFavorites.filterNot { it.providerId == id }; store.vodFavorites(vodFavorites)
-            hiddenCategories = hiddenCategories - id; store.hiddenCategories(hiddenCategories)
-            showAllVodCategories(id)
+            // Group data — favorites and category visibility — belongs to
+            // the hostname group, not to this profile: it is NOT scrubbed
+            // here. It survives for the group's remaining accounts, and
+            // even past the last one's deletion, so re-adding an account
+            // on the same hostname restores it (see the plan).
             if(providerDraft?.id==id)providerDraft=null
             if (channelProvider?.id == id) { channelProvider = null; channels = emptyList(); browsingProvider = "" }
             for(i in history.indices) {

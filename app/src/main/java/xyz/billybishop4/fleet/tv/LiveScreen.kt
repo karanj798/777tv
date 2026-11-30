@@ -58,7 +58,7 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
     private val adapter = NativeAdapter<Channel>({ it.identity }, { _, _ ->
         LiveChannelRow(a, ::openChannel, { m.toggleFavorite(provider, it) })
     }, { v, c, _ ->
-        (v as LiveChannelRow).bind(c, hasPreview(c), favoriteKey(provider.id, c) in m.favorites, m.channelGroup == "All channels")
+        (v as LiveChannelRow).bind(c, hasPreview(c), favoriteKey(providerGroupKey(provider), c) in m.favorites, m.channelGroup == "All channels")
     }, recycle = { (it as LiveChannelRow).release() })
     private val groupAdapter = NativeAdapter<LiveGroup>({ it.key }, { _, _ ->
         a.action("") {}.apply {
@@ -295,15 +295,15 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
 
     private fun editCategories() {
         cancelRowFocus()
-        val names = (categoryNames + m.hiddenCategories[provider.id].orEmpty()).distinct()
+        val names = (categoryNames + m.hiddenCategories[providerGroupKey(provider)].orEmpty()).distinctBy { normalizeCategoryTitle(it) }
         if (names.isEmpty()) {
             a.showActions("No categories available", listOf("Refresh channels" to { m.retry() }))
             return
         }
-        val checked = BooleanArray(names.size) { names[it] !in m.hiddenCategories[provider.id].orEmpty() }
+        val checked = BooleanArray(names.size) { normalizeCategoryTitle(names[it]) !in m.hiddenCategories[providerGroupKey(provider)].orEmpty() }
         a.showCategoryVisibility(names, checked,
-            setVisible = { index, visible -> m.setCategoryVisible(provider.id, names[index], visible) },
-            showAll = { m.showAllCategories(provider.id) })
+            setVisible = { index, visible -> m.setCategoryVisible(provider, names[index], visible) },
+            showAll = { m.showAllCategories(provider) })
     }
     private fun hasPreview(c: Channel) = selectedId == c.identity && a.playback != null
     /** Focus only browses. The first OK previews; another OK on that channel expands it. */
@@ -359,7 +359,7 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
     private fun updateSelectedRows() {
         for (i in 0 until grid.childCount) (grid.getChildAt(i) as? LiveChannelRow)?.let { row ->
             val c = adapter.currentList.getOrNull(grid.getChildAdapterPosition(row))
-            if (c != null) row.mark(hasPreview(c), favoriteKey(provider.id, c) in m.favorites, m.channelGroup == "All channels")
+            if (c != null) row.mark(hasPreview(c), favoriteKey(providerGroupKey(provider), c) in m.favorites, m.channelGroup == "All channels")
         }
     }
     private fun showEmpty(title: String, message: String = "", action: String? = null, busy: Boolean = false, run: () -> Unit = {}) {
@@ -372,8 +372,8 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
     override fun update() {
         clearSearch.visibility = if (m.channelQuery.isBlank()) View.GONE else View.VISIBLE
         if (groupedList !== m.channels) { groupedList = m.channels; listVersion++; index = null }
-        val hidden = m.hiddenCategories[provider.id].orEmpty()
-        if (m.channelGroup != "All channels" && m.channelGroup in hidden) m.channelGroup = "All channels"
+        val hidden = m.hiddenCategories[providerGroupKey(provider)].orEmpty()
+        if (m.channelGroup != "All channels" && normalizeCategoryTitle(m.channelGroup) in hidden) m.channelGroup = "All channels"
         updateSelectedRows()
         for (i in 0 until groups.childCount) (groups.getChildAt(i) as? Button)?.let { row ->
             if (row.tag == "category:favorites") { row.isSelected = m.onlyFavoriteChannels; row.contentDescription = favoriteDescription() }
@@ -391,9 +391,9 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
             val cached = index
             val (prepared, filtered, favoritesHidden) = withContext(Dispatchers.Default) {
                 val prepared = cached ?: ChannelIndex(channels)
-                val filtered=prepared.select(provider.id, group, query, only, saved, sort, hidden)
+                val filtered=prepared.select(providerGroupKey(provider), group, query, only, saved, sort, hidden)
                 val favoritesHidden=only && filtered.isEmpty() && hidden.isNotEmpty() &&
-                    channels.any { it.group in hidden && favoriteKey(provider.id,it) in saved }
+                    channels.any { normalizeCategoryTitle(it.group) in hidden && favoriteKey(providerGroupKey(provider),it) in saved }
                 Triple(prepared,filtered,favoritesHidden)
             }
             ensureActive(); index = prepared; categoryNames = prepared.categories
@@ -401,7 +401,7 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
             if (nextCategories != categoryKey) {
                 categoryKey = nextCategories
                 val categories = listOf(LiveGroup("all", "All channels", "All channels"), LiveGroup("favorites", "Favorites", favorite = true)) +
-                    categoryNames.filterNot { it in hidden || it == "All channels" }.map { LiveGroup("category:$it", it, it) }
+                    categoryNames.filterNot { normalizeCategoryTitle(it) in hidden || it == "All channels" }.map { LiveGroup("category:$it", it, it) }
                 groupAdapter.submitList(categories)
             }
             if (channels.isNotEmpty() && group != "All channels" && group !in categoryNames) { m.channelGroup = "All channels"; return@launch }
@@ -412,7 +412,7 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
                     m.busy && channels.isEmpty() -> showEmpty("Loading channels…", busy = true)
                     m.error != null && channels.isEmpty() -> showEmpty("Couldn't load channels", m.error.orEmpty(), "Try again") { m.retry() }
                     channels.isEmpty() -> showEmpty("No channels available", "Refresh or check your IPTV profile.", "Refresh channels") { m.retry() }
-                    categoryNames.all { it in hidden } -> showEmpty("All categories hidden", "Choose which categories to show.", "Edit categories") { editCategories() }
+                    categoryNames.all { normalizeCategoryTitle(it) in hidden } -> showEmpty("All categories hidden", "Choose which categories to show.", "Edit categories") { editCategories() }
                     filtered.isEmpty() && query.isNotBlank() -> showEmpty("No channels found", "Try another search or clear the filter.")
                     filtered.isEmpty() && favoritesHidden -> showEmpty("Favorites are hidden", "Your favorites are saved. Show their categories to see them here.", "Edit categories") { editCategories() }
                     filtered.isEmpty() && only -> showEmpty("No favorites yet", "Press and hold OK on a channel to save it.")

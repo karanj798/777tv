@@ -115,7 +115,7 @@ class StalkerAccountFailoverTest {
         assertEquals(listOf("10"), channels.map { it.id })
         assertEquals(1, portal.handshakes(macA))
         assertEquals(1, portal.handshakes(macB))
-        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals("b", store.active["portal.example"])
         assertEquals(1L, store.usageMap["b"]?.count)
         // Round 2: the failed account carries a zero-count entry with its failure stamped (cooldown), never a serve credit.
         assertEquals(0L, store.usageMap["a"]?.count)
@@ -143,7 +143,7 @@ class StalkerAccountFailoverTest {
         // spent it first and only then failed over: 2 handshakes).
         assertEquals(1, portal.handshakes(macA))
         assertEquals(1, portal.handshakes(macB))
-        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals("b", store.active["portal.example"])
         assertEquals(1L, store.usageMap["b"]?.count)
         assertEquals(0L, store.usageMap["a"]?.count)
         assertTrue((store.usageMap["a"]?.lastFailureMs ?: 0) > 0)
@@ -154,7 +154,7 @@ class StalkerAccountFailoverTest {
         portal.modes[macA] = Mode.DENIED
         val store = FailoverMemoryStore()
         val a = account("a", macA); val b = account("b", macB); val c = account("c", macC)
-        store.active = mapOf("http://portal.example:80" to "a")
+        store.active = mapOf("portal.example" to "a")
         store.usageMap = mapOf("a" to AccountUsage(1, 100), "b" to AccountUsage(9, 100), "c" to AccountUsage(2, 100))
         val repo = repository(portal, store, listOf(a, b, c))
 
@@ -163,7 +163,7 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.handshakes(macC))
         // The most-used sibling was never attempted.
         assertEquals(0, portal.attempts(macB))
-        assertEquals("c", store.active["http://portal.example:80"])
+        assertEquals("c", store.active["portal.example"])
     }
 
     @Test fun `most used sibling serves as last resort when the less used also denies`() = runBlocking {
@@ -172,7 +172,7 @@ class StalkerAccountFailoverTest {
         portal.modes[macC] = Mode.DENIED
         val store = FailoverMemoryStore()
         val a = account("a", macA); val b = account("b", macB); val c = account("c", macC)
-        store.active = mapOf("http://portal.example:80" to "a")
+        store.active = mapOf("portal.example" to "a")
         store.usageMap = mapOf("a" to AccountUsage(1, 100), "b" to AccountUsage(9, 100), "c" to AccountUsage(2, 100))
         val repo = repository(portal, store, listOf(a, b, c))
 
@@ -180,7 +180,7 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.handshakes(macA))
         assertEquals(1, portal.handshakes(macC))
         assertEquals(1, portal.handshakes(macB))
-        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals("b", store.active["portal.example"])
     }
 
     @Test fun `all accounts denied surfaces the denial with one handshake per account`() = runBlocking {
@@ -226,7 +226,7 @@ class StalkerAccountFailoverTest {
 
         assertEquals(listOf("10"), repo.channels(a).map { it.id })
         assertEquals(0, portal.attempts(macD))
-        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals("b", store.active["portal.example"])
     }
 
     @Test fun `a 429 surfaces with no failover`() = runBlocking {
@@ -278,7 +278,7 @@ class StalkerAccountFailoverTest {
         val repo = repository(portal, store, listOf(a, b))
         // Startup selects the default (a, earliest created) — not the LFU pick.
         repo.selectStartupAccounts(listOf(a, b))
-        assertEquals("a", store.active["http://portal.example:80"])
+        assertEquals("a", store.active["portal.example"])
         // Startup selection is not a switch: no event is recorded.
         assertNull(repo.consumeAccountSwitch())
 
@@ -288,7 +288,7 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.handshakes(macA))
         assertEquals(7L, store.usageMap["a"]?.count)
         assertEquals(5L, store.usageMap["b"]?.count)
-        assertEquals("a", store.active["http://portal.example:80"])
+        assertEquals("a", store.active["portal.example"])
     }
 
     @Test fun `a default in cooldown still starts active and the first operations error begins selection`() = runBlocking {
@@ -308,7 +308,7 @@ class StalkerAccountFailoverTest {
         // Startup is unconditional: the cooling default is selected, no
         // sibling is pre-picked, and no switch event is recorded.
         repo.selectStartupAccounts(listOf(a, b, c))
-        assertEquals("a", store.active["http://portal.example:80"])
+        assertEquals("a", store.active["portal.example"])
         assertNull(repo.consumeAccountSwitch())
 
         // The first operation hits the denial on the incumbent default;
@@ -318,7 +318,7 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.handshakes(macA))
         assertEquals(1, portal.handshakes(macC))
         assertEquals(0, portal.attempts(macB))
-        assertEquals("c", store.active["http://portal.example:80"])
+        assertEquals("c", store.active["portal.example"])
         assertEquals("c", repo.consumeAccountSwitch()?.id)
     }
 
@@ -351,7 +351,7 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.createLinks(macB))
         assertEquals(1, portal.handshakes(macA))
         assertEquals(1, portal.handshakes(macB))
-        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals("b", store.active["portal.example"])
         assertEquals(1L, store.usageMap["b"]?.count)
         assertEquals(0L, store.usageMap["a"]?.count)
         assertTrue((store.usageMap["a"]?.lastFailureMs ?: 0) > 0)
@@ -369,7 +369,7 @@ class StalkerAccountFailoverTest {
         assertEquals(listOf("Movies"), categories.map { it.title })
         assertEquals(1, portal.handshakes(macA))
         assertEquals(1, portal.handshakes(macB))
-        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals("b", store.active["portal.example"])
         assertEquals(1L, store.usageMap["b"]?.count)
         assertEquals(0L, store.usageMap["a"]?.count)
         assertTrue((store.usageMap["a"]?.lastFailureMs ?: 0) > 0)
@@ -493,7 +493,7 @@ class StalkerAccountFailoverTest {
         assertEquals(listOf("10"), repo.channels(a).map { it.id })
         assertEquals(1, portal.handshakes(macA))
         assertEquals(1, portal.handshakes(macB))
-        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals("b", store.active["portal.example"])
         assertEquals("b", repo.consumeAccountSwitch()?.id)
         assertEquals(1L, store.usageMap["b"]?.count)
         // The yielded account is stamped (held by another client), its
@@ -525,7 +525,7 @@ class StalkerAccountFailoverTest {
         assertEquals(2, portal.createLinks(macA))
         assertEquals(1, portal.handshakes(macB))
         assertEquals(1, portal.createLinks(macB))
-        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals("b", store.active["portal.example"])
         assertEquals("b", repo.consumeAccountSwitch()?.id)
         assertTrue((store.usageMap["a"]?.lastFailureMs ?: 0) > 0)
     }
@@ -553,7 +553,7 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.handshakes(macC))
         // The original account served in the end: still active, no
         // switch event, and the successful serve cleared its stamp.
-        assertEquals("a", store.active["http://portal.example:80"])
+        assertEquals("a", store.active["portal.example"])
         assertNull(repo.consumeAccountSwitch())
         assertEquals(2L, store.usageMap["a"]?.count)
         assertEquals(0L, store.usageMap["a"]?.lastFailureMs)
@@ -609,7 +609,7 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.handshakes(macA))
         assertEquals(1, portal.attempts(macB))
         assertEquals(0, portal.handshakes(macB))
-        assertEquals("a", store.active["http://portal.example:80"])
+        assertEquals("a", store.active["portal.example"])
         assertNull(repo.consumeAccountSwitch())
     }
 

@@ -81,6 +81,7 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
         field("Profile name (optional)", { it.name }, { p, v -> p.copy(name = v) }, target = body, hint = "A name for this profile")
         body.add(vodCheckbox, width = -2); body.gap(14)
         body.add(test, width = -2); body.gap(18)
+        if (m.route !is Route.EditProvider) buildImport()
         body.add(toggle, width = -2); body.gap(10); body.add(advanced)
         test.nextFocusRightId = save.id
         view.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -108,6 +109,40 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
         field("Password (optional)", { it.password }, { p, v -> p.copy(password = v) }, password = true)
         field("Timezone (optional)", { it.timezone }, { p, v -> p.copy(timezone = v) }, hint = "America/Los_Angeles")
         inputs["Timezone (optional)"]?.nextFocusDownId = save.id
+    }
+    private var importInput: EditText? = null
+
+    /**
+     * Bulk import (Add flow only): a multiline paste field and one
+     * Import action, styled like the form's own fields. The paste is
+     * handed to the model whole — parsing, validation, the duplicate
+     * guard and the report all live there; this section only renders
+     * the outcome in the form's status line.
+     */
+    private fun buildImport() {
+        body.add(a.text("Import multiple accounts", 13f, MUTED, true)); body.gap(6)
+        body.add(a.text("One account per line: a portal address and a MAC address, separated by a comma or a space.", 13f, MUTED)); body.gap(10)
+        val input = EditText(a).apply {
+            tag = "field:Import accounts"; contentDescription = "Accounts to import"; textSize = 16f
+            setTextColor(WHITE); setHintTextColor(MUTED); hint = "http://provider.example/stalker_portal/, 00:1A:79:00:00:00"
+            isSingleLine = false; minLines = 4; gravity = Gravity.TOP
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), a.round(PANEL, WHITE, radius = ThemeState.current.rowRadiusDp))
+                addState(intArrayOf(), a.round(PANEL, radius = ThemeState.current.rowRadiusDp))
+            }
+            setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10))
+            showSoftInputOnFocus = false
+            isSaveEnabled = false; isSaveFromParentEnabled = false
+            setOnClickListener { requestFocus(); (a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(this, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
+        }
+        importInput = input
+        body.add(input); body.gap(10)
+        body.add(a.action("Import accounts", "Import accounts") {
+            m.importAccounts(importInput?.text?.toString().orEmpty()); update()
+        }.quiet(), width = -2)
+        body.gap(18)
     }
     private fun showAdvanced(visible: Boolean) {
         if (visible) buildAdvanced()
@@ -159,7 +194,7 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
             vodSyncing = true
             try { vodCheckbox.isChecked = m.preferences.vodEnabled } finally { vodSyncing = false }
         }
-        val message = m.error ?: if (m.busy) "Testing connection…" else m.connectionStatus.orEmpty()
+        val message = m.error ?: m.importStatus ?: if (m.busy) "Testing connection…" else m.connectionStatus.orEmpty()
         status.text = message; status.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
         status.setTextColor(if (m.error != null) 0xFFFFC4C4.toInt() else MUTED)
         test.isEnabled = !m.busy; test.alpha = if (m.busy) .5f else 1f

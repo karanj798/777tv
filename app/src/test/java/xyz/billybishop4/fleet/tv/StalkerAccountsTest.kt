@@ -26,24 +26,28 @@ class StalkerAccountsTest {
 
     private fun accounts(store: AccountsMemoryStore, now: () -> Long = { 1_000L }) = StalkerAccounts(store, nowMs = now)
 
-    @Test fun `host key is lowercase scheme plus lowercase host plus effective port`() {
-        assertEquals("http://portal.example:80", portalHostKey("http://portal.example/stalker_portal/c/"))
-        assertEquals("http://portal.example:80", portalHostKey("HTTP://Portal.Example"))
-        assertEquals("https://portal.example:443", portalHostKey("https://portal.example/c/"))
-        assertEquals("http://portal.example:8080", portalHostKey("http://portal.example:8080/c/"))
-        assertEquals("https://portal.example:8080", portalHostKey("https://portal.example:8080/c/"))
-        assertNull(portalHostKey("portal"))
-        assertNull(portalHostKey("not a url"))
+    @Test fun `group key is the lowercase hostname only`() {
+        assertEquals("portal.example", portalGroupKey("http://portal.example/stalker_portal/c/"))
+        assertEquals("portal.example", portalGroupKey("HTTP://Portal.Example"))
+        assertEquals("portal.example", portalGroupKey("https://portal.example/c/"))
+        assertEquals("portal.example", portalGroupKey("http://portal.example:8080/c/"))
+        assertEquals("portal.example", portalGroupKey("https://portal.example:8080/c/"))
+        assertEquals("192.0.2.10", portalGroupKey("http://192.0.2.10:8080/c/"))
+        assertEquals("z.zkat.me", portalGroupKey("https://z.zkat.me/"))
+        assertNull(portalGroupKey("portal"))
+        assertNull(portalGroupKey("not a url"))
     }
 
-    @Test fun `http and https on the same explicit port do not group`() {
+    @Test fun `scheme port and path are ignored by grouping`() {
         val store = AccountsMemoryStore()
         val http = provider("a", "http://portal.example:8080/c/")
         val https = provider("b", "https://portal.example:8080/c/")
+        val bare = provider("c", "https://portal.example")
         val accounts = accounts(store)
-        assertEquals(listOf("a"), accounts.groupFor(listOf(http, https), http).map { it.id })
-        assertEquals(listOf("b"), accounts.groupFor(listOf(http, https), https).map { it.id })
-        assertEquals(2, accounts.groups(listOf(http, https)).size)
+        val all = listOf(http, https, bare)
+        assertEquals(listOf("a", "b", "c"), accounts.groupFor(all, http).map { it.id })
+        assertEquals(listOf("a", "b", "c"), accounts.groupFor(all, https).map { it.id })
+        assertEquals(1, accounts.groups(all).size)
     }
 
     @Test fun `bare domain and fuller path group together`() {
@@ -56,17 +60,17 @@ class StalkerAccountsTest {
         assertEquals(1, accounts.groups(listOf(a, b)).size)
     }
 
-    @Test fun `different port or different host do not group`() {
+    @Test fun `subdomains are never aggregated`() {
         val store = AccountsMemoryStore()
-        val a = provider("a", "http://portal.example/c/")
-        val otherPort = provider("b", "http://portal.example:8080/c/")
-        val otherHost = provider("c", "http://other.example/c/")
-        val https = provider("d", "https://portal.example/c/")
+        val z = provider("a", "https://z.example.me/")
+        val tv = provider("b", "https://tv.example.me/")
+        val apex = provider("c", "https://example.me/")
         val accounts = accounts(store)
-        val all = listOf(a, otherPort, otherHost, https)
-        assertEquals(listOf("a"), accounts.groupFor(all, a).map { it.id })
-        assertEquals(listOf("b"), accounts.groupFor(all, otherPort).map { it.id })
-        assertEquals(4, accounts.groups(all).size)
+        val all = listOf(z, tv, apex)
+        assertEquals(listOf("a"), accounts.groupFor(all, z).map { it.id })
+        assertEquals(listOf("b"), accounts.groupFor(all, tv).map { it.id })
+        assertEquals(listOf("c"), accounts.groupFor(all, apex).map { it.id })
+        assertEquals(3, accounts.groups(all).size)
     }
 
     @Test fun `unparseable url is a singleton even beside another unparseable one`() {
@@ -88,7 +92,7 @@ class StalkerAccountsTest {
         store.usageMap = mapOf("a" to AccountUsage(10, 100), "b" to AccountUsage(2, 900), "c" to AccountUsage(5, 500))
         val accounts = accounts(store)
         accounts.selectStartupActive(listOf(a, b, c))
-        assertEquals("a", store.active["http://portal.example:80"])
+        assertEquals("a", store.active["portal.example"])
         assertEquals("a", accounts.activeFor(listOf(a, b, c), a).id)
     }
 
@@ -100,7 +104,7 @@ class StalkerAccountsTest {
         store.usageMap = mapOf("a" to AccountUsage(0, 0), "b" to AccountUsage(3, 100))
         val accounts = StalkerAccounts(store, nowMs = { 1_000L }, defaultProviderId = { "b" })
         accounts.selectStartupActive(listOf(a, b))
-        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals("b", store.active["portal.example"])
         assertEquals("b", accounts.activeFor(listOf(a, b), a).id)
     }
 
@@ -109,7 +113,7 @@ class StalkerAccountsTest {
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
         accounts(store).selectStartupActive(listOf(a, b))
-        assertEquals("a", store.active["http://portal.example:80"])
+        assertEquals("a", store.active["portal.example"])
     }
 
     @Test fun `startup undoes a failover pick from a previous session by returning to the default`() {
@@ -117,9 +121,9 @@ class StalkerAccountsTest {
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
         // Last session failed over to b and recorded it active.
-        store.active = mapOf("http://portal.example:80" to "b")
+        store.active = mapOf("portal.example" to "b")
         accounts(store).selectStartupActive(listOf(a, b))
-        assertEquals("a", store.active["http://portal.example:80"])
+        assertEquals("a", store.active["portal.example"])
     }
 
     @Test fun `failover order is ascending usage with the most used last`() {
@@ -134,7 +138,7 @@ class StalkerAccountsTest {
         // usage, most-used (b) last.
         assertEquals(listOf("a", "c", "b"), accounts.failoverOrder(listOf(a, b, c), a).map { it.id })
         // A recorded active leads regardless of its count; the rest stay in LFU order.
-        store.active = mapOf("http://portal.example:80" to "a")
+        store.active = mapOf("portal.example" to "a")
         assertEquals(listOf("a", "c", "b"), accounts.failoverOrder(listOf(a, b, c), b).map { it.id })
     }
 
@@ -153,7 +157,7 @@ class StalkerAccountsTest {
         val store = AccountsMemoryStore()
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
-        store.active = mapOf("http://portal.example:80" to "gone")
+        store.active = mapOf("portal.example" to "gone")
         // b is the least used; resolution still falls back to the default (a).
         store.usageMap = mapOf("a" to AccountUsage(7, 100), "b" to AccountUsage(1, 100))
         assertEquals("a", accounts(store).activeFor(listOf(a, b), a).id)
@@ -176,7 +180,7 @@ class StalkerAccountsTest {
         assertEquals(listOf("b", "a"), accounts.selectionOrder(listOf(a, b)).map { it.id })
         // …but startup is unconditional: the default starts active anyway.
         accounts.selectStartupActive(listOf(a, b))
-        assertEquals("a", store.active["http://portal.example:80"])
+        assertEquals("a", store.active["portal.example"])
     }
 
     @Test fun `a failure exactly at the cooldown boundary is no longer cooling`() {
@@ -189,7 +193,7 @@ class StalkerAccountsTest {
         val accounts = accounts(store, now = { now })
         assertEquals(listOf("a", "b"), accounts.selectionOrder(listOf(a, b)).map { it.id })
         accounts.selectStartupActive(listOf(a, b))
-        assertEquals("a", store.active["http://portal.example:80"])
+        assertEquals("a", store.active["portal.example"])
     }
 
     @Test fun `a failure thirteen hours old is eligible again`() {
@@ -201,7 +205,7 @@ class StalkerAccountsTest {
         val accounts = accounts(store, now = { now })
         assertEquals(listOf("a", "b"), accounts.selectionOrder(listOf(a, b)).map { it.id })
         accounts.selectStartupActive(listOf(a, b))
-        assertEquals("a", store.active["http://portal.example:80"])
+        assertEquals("a", store.active["portal.example"])
     }
 
     @Test fun `when every sibling is cooling the failover order still leads with the lfu head and startup still picks the default`() {
@@ -213,7 +217,7 @@ class StalkerAccountsTest {
         val accounts = accounts(store, now = { now })
         assertEquals(listOf("b", "a"), accounts.selectionOrder(listOf(a, b)).map { it.id })
         accounts.selectStartupActive(listOf(a, b))
-        assertEquals("a", store.active["http://portal.example:80"])
+        assertEquals("a", store.active["portal.example"])
         // The no-recorded-active fallback is the group default, not the LFU head.
         store.active = emptyMap()
         assertEquals("a", accounts.activeFor(listOf(a, b), a).id)
@@ -225,7 +229,7 @@ class StalkerAccountsTest {
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
         val c = provider("c", "http://portal.example/c/")
-        store.active = mapOf("http://portal.example:80" to "a")
+        store.active = mapOf("portal.example" to "a")
         // b is the least used but cooling; c is healthy and most used.
         store.usageMap = mapOf("a" to AccountUsage(1, 100), "b" to AccountUsage(0, 0, now - hourMs), "c" to AccountUsage(9, 100))
         assertEquals(listOf("a", "c", "b"), accounts(store, now = { now }).failoverOrder(listOf(a, b, c), a).map { it.id })
@@ -297,6 +301,17 @@ class StalkerAccountsTest {
         assertNull(duplicateAccount(listOf(a), sameHost))
         val sameMac = provider("c", "http://other.example/c/", mac = "00:1A:79:00:00:01")
         assertNull(duplicateAccount(listOf(a), sameMac))
+        // A sibling subdomain is a different hostname, hence a different provider.
+        val subdomain = provider("d", "https://tv.portal.example/c/", mac = "00:1A:79:00:00:01")
+        assertNull(duplicateAccount(listOf(a), subdomain))
+    }
+
+    @Test fun `same mac on the same hostname conflicts across scheme port and path`() {
+        val a = provider("a", "http://portal.example:8080/c/", mac = "00:1A:79:00:00:01")
+        val https = provider("b", "https://portal.example/stalker_portal/", mac = "00:1A:79:00:00:01")
+        assertEquals("a", duplicateAccount(listOf(a), https)?.id)
+        val otherPort = provider("c", "http://portal.example:9090/", mac = "00-1A-79-00-00-01")
+        assertEquals("a", duplicateAccount(listOf(a), otherPort)?.id)
     }
 
     @Test fun `grouping drops a legacy twin mac keeping the first in stored order`() {

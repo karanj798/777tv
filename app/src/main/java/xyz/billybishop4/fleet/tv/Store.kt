@@ -28,6 +28,9 @@ class Store(context: Context) : ActiveAccountStore {
     fun hiddenCategories(value: Map<String, Set<String>>) = writeHiddenCategories("hidden-channel-categories", value)
     fun hiddenVodCategories() = readHiddenCategories("hidden-vod-categories")
     fun hiddenVodCategories(value: Map<String, Set<String>>) = writeHiddenCategories("hidden-vod-categories", value)
+    /** Group-scoped VOD hidden categories: hostname group key → normalized category titles. The legacy [hiddenVodCategories] above stays per-profile and id-valued, read only by the one-time lazy migration. */
+    fun hiddenVodGroupCategories() = readHiddenCategories("hidden-vod-categories-by-group")
+    fun hiddenVodGroupCategories(value: Map<String, Set<String>>) = writeHiddenCategories("hidden-vod-categories-by-group", value)
     private fun readHiddenCategories(key: String): Map<String, Set<String>> = runCatching {
         val data = JSONObject(prefs.getString(key, "{}")!!)
         data.keys().asSequence().mapNotNull { id -> data.optJSONArray(id)?.let { groups ->
@@ -118,7 +121,7 @@ class Store(context: Context) : ActiveAccountStore {
     }
     fun resetProviders() {
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("fleet-tv-providers") }
-        prefs.edit().remove("providers-encrypted").remove("hidden-channel-categories").remove("hidden-vod-categories").remove("active-provider-by-host").remove("account-usage").apply()
+        prefs.edit().remove("providers-encrypted").remove("hidden-channel-categories").remove("hidden-vod-categories").remove("hidden-vod-categories-by-group").remove("active-provider-by-host").remove("account-usage").apply()
         stalkerCatalogCache().clearAll()
     }
     /** Catalog cache rooted in app-private internal storage, never in SharedPreferences. */
