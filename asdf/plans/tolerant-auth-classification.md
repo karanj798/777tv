@@ -111,4 +111,38 @@ MockWebServer/JVM-TCP failures).
 
 ## Outcome
 
-(filled in at ship time)
+SHIPPED 2026-11-29. Branch feature/tolerant-auth-classification: c57fb06
+(plan), 6841711 (implementation + tests), a56d9d0 (review follow-up:
+persistent-empty test now also pins the surfaced message); merged to
+main as fb5ec11 and pushed.
+
+- Implementation exactly as specified: `Session.call()` classifies the
+  normalized body before `JSONObject` parsing for non-handshake actions
+  (helpers `normalizePortalBody` / `isPortalPhrase` / `classifyBareBody`
+  in Stalker.kt). Auth-failure and access-denied phrases match
+  case-insensitively with one optional trailing period, bare or
+  JSON-string-quoted, anchored whole-body; empty body → `ExpiredPortal`;
+  HTML → distinct "web page instead of API data" message; the
+  `js`-envelope string check uses the same tolerant comparison.
+  Handshake discovery semantics unchanged.
+- Tests: StalkerSessionTest 23/23 (15 existing + 8 new covering the full
+  variant matrix). Full pure-JVM suite: 203 run / 46 failures, failure
+  set byte-identical to the pristine environmental baseline
+  (MockWebServer/JVM-TCP).
+- Reviews: @code-reviewer APPROVE (three non-blocking findings; the
+  test-assertion one addressed in a56d9d0; the envelope check's
+  handshake/do_auth reach is the plan-mandated symmetry, recorded).
+  @security-reviewer PASS (re-auth bound verified in code: exactly one
+  extra handshake per operation, 2 s delay, mutex-serialized; matching
+  anchored; no new secrets/logging/endpoints/permissions).
+- APK: manual pipeline, only classes3.dex replaced (defined classes
+  689 → 695, all previous present; additions are BareBody, the `when`
+  mappings class and d8 synthetics). ~/workspace/777tv-0.14.1-dev.apk,
+  6,452,904 bytes, SHA-256 70e2ab44…, verify-apk.sh: APK GATE: PASS,
+  same persistent cert — installs over the top. dev3 release asset
+  replaced (size verified via gh) and notes appended.
+- Change label: fix: tolerant portal auth-failure classification
+  (invalid-response recurrence).
+- TV check is Karan's: play a live channel — it should play, or heal
+  via one re-auth if the token was dead, instead of showing the
+  invalid-response screen.
