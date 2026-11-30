@@ -74,7 +74,10 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     private var addonDraftValue by state("")
     val addonDraft:String get()=addonDraftValue
     private var fixtureAddons:List<Addon>?=null
-    var repository by state(Repository(addons, stalkerCatalogCache = store.stalkerCatalogCache())); private set
+    var repository by state(makeRepository()); private set
+    /** The one Repository factory: every construction gets the live profile list and the account-grouping store, so failover sees the same profiles the UI does. */
+    private fun makeRepository(): Repository = Repository(addons, stalkerCatalogCache = store.stalkerCatalogCache(),
+        stalkerProviders = { providers }, accounts = StalkerAccounts(store))
     private val initialSection = startSectionFor(preferences.startSection, preferences.vodEnabled)
     val sections: List<Section> get() = visibleSections(preferences.vodEnabled)
     var route by state<Route>(Route.Browse(initialSection)); private set
@@ -127,6 +130,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     val defaultProfile: Provider? get() = providers.firstOrNull { it.kind == "stalker" && it.id == preferences.defaultProfileId }
         ?: providers.firstOrNull { it.kind == "stalker" }
     init {
+        repository.rotateAccountsForColdStart(providers)
         when (initialSection) {
             Section.LIVE -> enterLive()
             Section.VOD -> enterVod()
@@ -168,6 +172,12 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     fun open(next: Route) {
         val target=if(next is Route.Sources && next.title.type=="series")Route.Detail(next.title,next.episode) else next
         if (vodRouteBlocked(target, preferences.vodEnabled)) return
+        // Explicitly opening a profile makes it the active account for its host.
+        when (target) {
+            is Route.Channels -> repository.noteProfileOpened(target.provider)
+            is Route.Vod -> repository.noteProfileOpened(target.provider)
+            else -> Unit
+        }
         if(target is Route.Detail && target.title.type=="series" && (route as? Route.Detail)?.title?.key==target.title.key) {
             target.episode?.let(::selectEpisode)
             return
@@ -420,7 +430,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     fun setAddonDraft(value:String) { addonDraftValue=value;addonEdited() }
     private fun reloadAddons() {
         invalidateSeriesPages()
-        repository=Repository(addons, stalkerCatalogCache = store.stalkerCatalogCache());shelves=emptyList();results=emptyList();searchShelves=emptyList();catalogDefinitions=emptyList();catalogFilter=CatalogFilter();lastSearch=null;homeWarning=null;error=null
+        repository=makeRepository();shelves=emptyList();results=emptyList();searchShelves=emptyList();catalogDefinitions=emptyList();catalogFilter=CatalogFilter();lastSearch=null;homeWarning=null;error=null
         if(route==Route.Browse(Section.SEARCH) || route is Route.Detail || route is Route.Sources)load()
     }
     private fun saveAddons(value:List<Addon>):Boolean = try {
@@ -569,6 +579,11 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         try {
             providers.firstOrNull { it.id == id }?.let { store.deleteStalkerCatalog(it) }
             store.providers(providers.filter { it.id != id }); providers = providers.filter { it.id != id }
+            // Scrub the removed profile from both account-grouping maps.
+            val activeMap = store.activeByHost()
+            if (activeMap.values.contains(id)) store.setActiveByHost(activeMap.filterValues { it != id })
+            val usageMap = store.usage()
+            if (id in usageMap) store.setUsage(usageMap - id)
             if (preferences.defaultProfileId == id) updatePreferences(preferences.copy(defaultProfileId = providers.firstOrNull { it.kind == "stalker" }?.id.orEmpty()))
             favorites = favorites.filterNot { it.startsWith("$id/") }.toSet(); store.favorites(favorites)
             vodFavorites = vodFavorites.filterNot { it.providerId == id }; store.vodFavorites(vodFavorites)

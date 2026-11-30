@@ -81,6 +81,12 @@ private class WrongEndpoint : java.io.IOException()
 
 private const val PORTAL_DENIED_MESSAGE = "The portal denied access for this account or device. Check the registered MAC and optional device credentials."
 
+/** The portal denied this account outright; re-authentication cannot fix it, but a sibling account on the same host may serve. Message is byte-identical to the plain [UserMessage] it replaces. */
+internal class PortalDeniedException : UserMessage(PORTAL_DENIED_MESSAGE)
+
+/** The portal kept rejecting this account's token after the single re-authentication; a sibling account on the same host may serve. Message is byte-identical to the plain [UserMessage] it replaces. */
+internal class PortalAuthFailedException : UserMessage("Portal authorization failed. Check the registered MAC and optional device credentials.")
+
 /** Verdict for a portal answer that is not a JSON envelope, from [classifyBareBody]. */
 private enum class BareBody { AUTH_FAILED, ACCESS_DENIED, EMPTY, HTML, OTHER }
 
@@ -179,7 +185,7 @@ class StalkerClient(
                 // and never triggers a re-authentication.
                 sessions.remove(p)
                 s.invalidate()
-                if (attempt == 1) throw UserMessage("Portal authorization failed. Check the registered MAC and optional device credentials.")
+                if (attempt == 1) throw PortalAuthFailedException()
                 delayMs(REAUTH_DELAY_MS)
             }
         }
@@ -285,7 +291,7 @@ class StalkerClient(
             if (action != "handshake") {
                 when (classifyBareBody(body)) {
                     BareBody.AUTH_FAILED -> throw ExpiredPortal()
-                    BareBody.ACCESS_DENIED -> throw UserMessage(PORTAL_DENIED_MESSAGE)
+                    BareBody.ACCESS_DENIED -> throw PortalDeniedException()
                     BareBody.EMPTY -> throw ExpiredPortal()
                     BareBody.HTML -> throw UserMessage("The portal returned a web page instead of API data. Check the portal address.")
                     BareBody.OTHER -> Unit
@@ -305,7 +311,7 @@ class StalkerClient(
                 // The envelope form of the same bare-text signals, with
                 // the same tolerant comparison.
                 if (isPortalPhrase(normalizePortalBody(result), "authorization failed")) throw ExpiredPortal()
-                if (isPortalPhrase(normalizePortalBody(result), "access denied")) throw UserMessage(PORTAL_DENIED_MESSAGE)
+                if (isPortalPhrase(normalizePortalBody(result), "access denied")) throw PortalDeniedException()
             }
             return result
         }
