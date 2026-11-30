@@ -27,10 +27,15 @@ class StalkerAccountFailoverTest {
         val handshakes = ConcurrentHashMap<String, Int>()
         val handshakeAttempts = ConcurrentHashMap<String, Int>()
         val createLinkCounts = ConcurrentHashMap<String, Int>()
+        /** The token the portal currently accepts per MAC: a handshake replaces it, and so does another client's login ([steal]). */
+        val validTokens = ConcurrentHashMap<String, String>()
 
         fun handshakes(mac: String) = handshakes[mac] ?: 0
         fun attempts(mac: String) = handshakeAttempts[mac] ?: 0
         fun createLinks(mac: String) = createLinkCounts[mac] ?: 0
+
+        /** Another client (e.g. StbEmu) logs in on [mac]'s account: the portal now honors its token, not ours. */
+        fun steal(mac: String) { validTokens[mac] = "held-by-another-client" }
 
         override suspend fun text(url: String, method: String, timeout: Int, headers: Map<String, String>): String {
             val params = url.substringAfter('?', "").split('&').filter { it.isNotEmpty() }.associate {
@@ -47,13 +52,21 @@ class StalkerAccountFailoverTest {
                 handshakeAttempts.merge(mac, 1, Int::plus)
                 if (mode == Mode.RATE_LIMITED) throw HttpFailure(429)
                 handshakes.merge(mac, 1, Int::plus)
-                return """{"js":{"token":"token-${handshakes[mac]}"}}"""
+                val token = "token-${handshakes[mac]}"
+                validTokens[mac] = token
+                return """{"js":{"token":"$token"}}"""
             }
             // Like the real portal's bare-text answers (HTTP 200, not JSON):
             // a denial is final, an authorization failure only heals via
             // the session's single re-authentication.
             if (mode == Mode.DENIED) return "Access denied."
             if (mode == Mode.AUTH_FAILED) return "Authorization failed."
+            // One token per account: a data call carrying a superseded
+            // token (ours, after another client logged in) is rejected
+            // with the same bare-text answer.
+            val validToken = validTokens[mac]
+            val presented = headers["Authorization"]?.removePrefix("Bearer ")
+            if (validToken != null && presented != null && presented != validToken) return "Authorization failed."
             val body = when (action) {
                 "get_profile" -> """{"id":42,"status":0}"""
                 "get_genres" -> """[{"id":"1","title":"News"}]"""
@@ -116,7 +129,7 @@ class StalkerAccountFailoverTest {
         assertEquals(2L, store.usageMap["b"]?.count)
     }
 
-    @Test fun `auth failure after reauth fails over to sibling`() = runBlocking {
+    @Test fun `auth failure with a sibling switches first without spending the reauth`() = runBlocking {
         val portal = FakePortal()
         portal.modes[macA] = Mode.AUTH_FAILED
         val store = FailoverMemoryStore()
@@ -124,11 +137,16 @@ class StalkerAccountFailoverTest {
         val repo = repository(portal, store, listOf(a, b))
 
         assertEquals(listOf("10"), repo.channels(a).map { it.id })
-        // The primary exhausted its single re-authentication first.
-        assertEquals(2, portal.handshakes(macA))
+        // Switch-first: the primary's token death surfaces after its
+        // single establishment handshake — its re-authentication is NOT
+        // spent before the sibling takes over (the pre-amendment ladder
+        // spent it first and only then failed over: 2 handshakes).
+        assertEquals(1, portal.handshakes(macA))
         assertEquals(1, portal.handshakes(macB))
         assertEquals("b", store.active["http://portal.example:80"])
         assertEquals(1L, store.usageMap["b"]?.count)
+        assertEquals(0L, store.usageMap["a"]?.count)
+        assertTrue((store.usageMap["a"]?.lastFailureMs ?: 0) > 0)
     }
 
     @Test fun `failover tries the less used sibling before the most used`() = runBlocking {
@@ -191,6 +209,9 @@ class StalkerAccountFailoverTest {
 
         try { repo.channels(a); fail("Failing portal accepted") }
         catch (e: PortalDeniedException) { assertTrue(e.message.orEmpty().contains("denied access")) }
+        // The primary's two handshakes are its deferred establishment
+        // plus its last-resort fallback establishment (the deferred
+        // re-auth), spent only after the sibling denied.
         assertEquals(2, portal.handshakes(macA))
         assertEquals(1, portal.handshakes(macB))
     }
@@ -449,5 +470,138 @@ class StalkerAccountFailoverTest {
         assertEquals(0, portal.handshakes(macB))
         assertTrue(store.usageMap.isEmpty())
         assertTrue(store.active.isEmpty())
+    }
+
+    @Test fun `a token stolen by another client yields to the sibling without reauthing the victim`() = runBlocking {
+        val portal = FakePortal()
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        val repo = repository(portal, store, listOf(a, b))
+
+        // The account serves; its session (and token) is cached.
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertEquals(1, portal.handshakes(macA))
+        assertEquals(1L, store.usageMap["a"]?.count)
+
+        // The user logs in via StbEmu on the same account: the portal
+        // honors StbEmu's token now, ours is dead.
+        portal.steal(macA)
+
+        // The next operation yields to the sibling instead of stealing
+        // the token back: the victim never re-authenticates (its
+        // handshake count does not move), the sibling serves.
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertEquals(1, portal.handshakes(macA))
+        assertEquals(1, portal.handshakes(macB))
+        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals("b", repo.consumeAccountSwitch()?.id)
+        assertEquals(1L, store.usageMap["b"]?.count)
+        // The yielded account is stamped (held by another client), its
+        // serve count untouched by the failed operation.
+        assertEquals(1L, store.usageMap["a"]?.count)
+        assertTrue((store.usageMap["a"]?.lastFailureMs ?: 0) > 0)
+    }
+
+    @Test fun `a stolen token at playback yields to the sibling and the victim never reauths`() = runBlocking {
+        val portal = FakePortal()
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        val repo = repository(portal, store, listOf(a, b))
+        val channel = Channel("10", "Chan", "", command = "http://cdn.example/10.mpg")
+
+        // Playing on the primary; then StbEmu takes the account's token.
+        assertEquals("a", repo.liveWatch(a, channel).provider?.id)
+        assertEquals(1, portal.handshakes(macA))
+        assertEquals(1, portal.createLinks(macA))
+        portal.steal(macA)
+
+        // The player's fresh play request is a new establishment: it
+        // switches accounts instead of fighting for the token. The
+        // victim saw the rejected create_link but no re-authentication.
+        val watch = repo.liveWatch(a, channel)
+        assertEquals("b", watch.provider?.id)
+        assertEquals("http://cdn.example/10.mpg", watch.stream.url)
+        assertEquals(1, portal.handshakes(macA))
+        assertEquals(2, portal.createLinks(macA))
+        assertEquals(1, portal.handshakes(macB))
+        assertEquals(1, portal.createLinks(macB))
+        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals("b", repo.consumeAccountSwitch()?.id)
+        assertTrue((store.usageMap["a"]?.lastFailureMs ?: 0) > 0)
+    }
+
+    @Test fun `when every sibling denies after a theft the yielded accounts deferred reauth heals as the last resort`() = runBlocking {
+        val portal = FakePortal()
+        portal.modes[macB] = Mode.DENIED
+        portal.modes[macC] = Mode.DENIED
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB); val c = account("c", macC)
+        val repo = repository(portal, store, listOf(a, b, c))
+
+        // Establish the primary, then another client takes its token.
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertEquals(1, portal.handshakes(macA))
+        portal.steal(macA)
+
+        // Both siblings deny, so the yielded account's deferred
+        // re-authentication is spent as the last resort — and heals:
+        // the other client is gone, a fresh handshake revalidates.
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        // Victim: establishment + exactly the one re-auth. Siblings: one each.
+        assertEquals(2, portal.handshakes(macA))
+        assertEquals(1, portal.handshakes(macB))
+        assertEquals(1, portal.handshakes(macC))
+        // The original account served in the end: still active, no
+        // switch event, and the successful serve cleared its stamp.
+        assertEquals("a", store.active["http://portal.example:80"])
+        assertNull(repo.consumeAccountSwitch())
+        assertEquals(2L, store.usageMap["a"]?.count)
+        assertEquals(0L, store.usageMap["a"]?.lastFailureMs)
+    }
+
+    @Test fun `a single account host heals a stolen token in place with exactly its one reauth`() = runBlocking {
+        val portal = FakePortal()
+        val store = FailoverMemoryStore()
+        val a = account("a", macA)
+        val repo = repository(portal, store, listOf(a))
+
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertEquals(1, portal.handshakes(macA))
+        portal.steal(macA)
+
+        // No sibling exists, so nothing defers: the session heals in
+        // place with its single re-authentication, as before.
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertEquals(2, portal.handshakes(macA))
+        assertEquals(2L, store.usageMap["a"]?.count)
+        assertNull(repo.consumeAccountSwitch())
+    }
+
+    @Test fun `a single account host surfaces an exhausted auth failure after exactly one reauth`() = runBlocking {
+        val portal = FakePortal()
+        portal.modes[macA] = Mode.AUTH_FAILED
+        val store = FailoverMemoryStore()
+        val a = account("a", macA)
+        val repo = repository(portal, store, listOf(a))
+
+        try { repo.channels(a); fail("Failing portal accepted") }
+        catch (e: PortalAuthFailedException) { assertTrue(e.message.orEmpty().contains("authorization failed")) }
+        // Establishment + the one in-place re-authentication, no more.
+        assertEquals(2, portal.handshakes(macA))
+    }
+
+    @Test fun `with account grouping off a token death heals in place and never attempts the sibling`() = runBlocking {
+        val portal = FakePortal()
+        portal.modes[macA] = Mode.AUTH_FAILED
+        val a = account("a", macA); val b = account("b", macB)
+        // The flag-off construction: no StalkerAccounts at all.
+        val repo = Repository(emptyList(), http = portal, stalkerProviders = { listOf(a, b) })
+
+        try { repo.channels(a); fail("Failing portal accepted") }
+        catch (e: PortalAuthFailedException) { assertTrue(e.message.orEmpty().contains("authorization failed")) }
+        // The in-place ladder ran (establishment + one re-auth) and the
+        // sibling was never attempted, even though one is configured.
+        assertEquals(2, portal.handshakes(macA))
+        assertEquals(0, portal.attempts(macB))
     }
 }

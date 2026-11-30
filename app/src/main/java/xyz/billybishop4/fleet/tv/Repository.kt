@@ -102,26 +102,59 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
      * immediately with no sibling attempted. With no account grouping
      * configured the operation runs against [requested] exactly as
      * before.
+     *
+     * Switch-first on token death: when a sibling exists, the first
+     * attempt runs with the session's re-authentication deferred
+     * ([PortalTokenDiedException] instead of the in-place heal), so a
+     * token stolen by another client yields to a sibling rather than
+     * stealing the token back from the user's other app. Only when
+     * every sibling has failed too is the yielded account retried —
+     * still deferred, but its session was evicted by the first attempt,
+     * so that call's fresh authentication is the deferred re-auth being
+     * spent as the last resort; a renewed token death there converts
+     * to the [PortalAuthFailedException] the in-place heal would have
+     * produced. A single-account host never defers: it heals in place
+     * exactly as before.
      */
-    private suspend fun <T> stalkerOp(requested: Provider, op: suspend (Provider) -> T): T {
-        val acc = accounts ?: return op(requested)
-        if (requested.kind != "stalker") return op(requested)
+    private suspend fun <T> stalkerOp(requested: Provider, op: suspend (Provider, Boolean) -> T): T {
+        val acc = accounts ?: return op(requested, false)
+        if (requested.kind != "stalker") return op(requested, false)
         val all = stalkerProviders()
         val attempts = acc.failoverOrder(all, requested)
         val recordedActiveId = acc.recordedActiveId(all, requested)
         var denial: PortalDeniedException? = null
         var authFailure: PortalAuthFailedException? = null
+        var incumbentYielded = false
         for ((index, candidate) in attempts.withIndex()) {
+            // Only the serving account's first attempt defers, and only
+            // when a sibling could take over; siblings run with their
+            // normal in-session re-authentication.
+            val deferReauth = index == 0 && attempts.size > 1
             try {
-                val result = op(candidate)
+                val result = op(candidate, deferReauth)
                 // A one-account host gains no active-provider entry from
                 // ordinary operations; the record only matters when a
                 // sibling could be picked instead.
                 if (attempts.size > 1 && candidate.id != recordedActiveId) acc.markActive(candidate)
-                if (index > 0) synchronized(switchLock) { pendingSwitch = candidate }
+                if (candidate.id != attempts.first().id) synchronized(switchLock) { pendingSwitch = candidate }
                 return result
+            } catch (e: PortalTokenDiedException) {
+                // The deferred first attempt: the account's token died
+                // and its re-authentication is still unspent.
+                acc.noteAuthFailure(candidate)
+                incumbentYielded = true
             } catch (e: PortalDeniedException) { acc.noteAuthFailure(candidate); denial = e }
             catch (e: PortalAuthFailedException) { acc.noteAuthFailure(candidate); authFailure = e }
+        }
+        if (incumbentYielded) {
+            val incumbent = attempts.first()
+            try {
+                val result = op(incumbent, true)
+                if (attempts.size > 1 && incumbent.id != recordedActiveId) acc.markActive(incumbent)
+                return result
+            } catch (e: PortalTokenDiedException) { authFailure = PortalAuthFailedException() }
+            catch (e: PortalDeniedException) { acc.noteAuthFailure(incumbent); denial = e }
+            catch (e: PortalAuthFailedException) { acc.noteAuthFailure(incumbent); authFailure = e }
         }
         throw denial ?: authFailure ?: error("No account attempted")
     }
@@ -136,7 +169,7 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
      * the cache; cache read/write failures never fail the load itself.
      */
     suspend fun channels(provider: Provider, forceRefresh: Boolean = false): List<Channel> =
-        stalkerOp(provider) { fetchChannels(it, forceRefresh) }
+        stalkerOp(provider) { p, defer -> fetchChannels(p, forceRefresh, deferReauth = defer) }
     /**
      * The live-fetch path credits the serving account once the catalog
      * answer succeeds ([countServe]); the disk-cache return path counts
@@ -144,10 +177,10 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
      * passes countServe = false: its catalog re-resolve is part of the
      * watch's own establishment, which the watch answer credits.
      */
-    private suspend fun fetchChannels(provider: Provider, forceRefresh: Boolean = false, countServe: Boolean = true): List<Channel> = withContext(Dispatchers.Default) {
+    private suspend fun fetchChannels(provider: Provider, forceRefresh: Boolean = false, countServe: Boolean = true, deferReauth: Boolean = false): List<Channel> = withContext(Dispatchers.Default) {
         val cache = stalkerCatalogCache
         if (cache != null && !forceRefresh) runCatching { cache.read(provider) }.getOrNull()?.let { return@withContext it.channels }
-        val catalog = stalker.catalog(provider)
+        val catalog = stalker.catalog(provider, deferReauth)
         if (countServe) accounts?.noteServed(provider)
         if (cache != null) runCatching { cache.write(provider, catalog) }
         catalog.channels
@@ -164,17 +197,17 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
      * exactly one resolved account.
      */
     suspend fun liveWatch(p: Provider, c: Channel, refresh: Boolean = false): Watch =
-        stalkerOp(p) { fetchLiveWatch(it, c, refresh) }
-    private suspend fun fetchLiveWatch(p: Provider, c: Channel, refresh: Boolean = false): Watch = withContext(Dispatchers.Default) {
+        stalkerOp(p) { candidate, defer -> fetchLiveWatch(candidate, c, refresh, defer) }
+    private suspend fun fetchLiveWatch(p: Provider, c: Channel, refresh: Boolean = false, deferReauth: Boolean = false): Watch = withContext(Dispatchers.Default) {
         if (!refresh) {
-            val watch = stalker.watch(p, c)
+            val watch = stalker.watch(p, c, deferReauth)
             accounts?.noteServed(p)
             return@withContext watch
         }
-        val resolved = fetchChannels(p, countServe = false).find { it.id == c.id }
-            ?: fetchChannels(p, forceRefresh = true, countServe = false).find { it.id == c.id }
+        val resolved = fetchChannels(p, countServe = false, deferReauth = deferReauth).find { it.id == c.id }
+            ?: fetchChannels(p, forceRefresh = true, countServe = false, deferReauth = deferReauth).find { it.id == c.id }
             ?: throw UserMessage("This channel is no longer in the portal. Refresh the channels.")
-        val watch = stalker.watch(p, resolved)
+        val watch = stalker.watch(p, resolved, deferReauth)
         accounts?.noteServed(p)
         watch
     }
@@ -184,12 +217,12 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
      * guide cache) so editing a provider's address or credentials can never
      * serve the old portal's pages under the same provider id.
      */
-    suspend fun vodCategories(p: Provider): List<VodCategory> = stalkerOp(p) { fetchVodCategories(it) }
-    private suspend fun fetchVodCategories(p: Provider): List<VodCategory> {
+    suspend fun vodCategories(p: Provider): List<VodCategory> = stalkerOp(p) { candidate, defer -> fetchVodCategories(candidate, defer) }
+    private suspend fun fetchVodCategories(p: Provider, deferReauth: Boolean = false): List<VodCategory> {
         val key = "${p.hashCode()}"
         val (cached, epoch) = synchronized(cacheLock) { vodCategoryCache[key] to cacheEpoch }
         if (cached != null) return cached
-        val result = withContext(Dispatchers.Default) { stalker.vodCategories(p) }
+        val result = withContext(Dispatchers.Default) { stalker.vodCategories(p, deferReauth) }
         accounts?.noteServed(p)
         remember(vodCategoryCache, key, result, 8, epoch)
         return result
@@ -202,41 +235,41 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
      * session-memory-only and the key is never logged or persisted.
      */
     suspend fun vodMovies(p: Provider, categoryId: String, genreId: String, page: Int, search: String = ""): VodPage =
-        stalkerOp(p) { fetchVodMovies(it, categoryId, genreId, page, search) }
-    private suspend fun fetchVodMovies(p: Provider, categoryId: String, genreId: String, page: Int, search: String = ""): VodPage {
+        stalkerOp(p) { candidate, defer -> fetchVodMovies(candidate, categoryId, genreId, page, search, defer) }
+    private suspend fun fetchVodMovies(p: Provider, categoryId: String, genreId: String, page: Int, search: String = "", deferReauth: Boolean = false): VodPage {
         val key = "${p.hashCode()}/$categoryId/$genreId/$page" + if (search.isBlank()) "" else "/s:$search"
         val (cached, epoch) = synchronized(cacheLock) { vodPageCache[key] to cacheEpoch }
         if (cached != null) return cached
-        val result = withContext(Dispatchers.Default) { stalker.vodList(p, categoryId, genreId, page, search) }
+        val result = withContext(Dispatchers.Default) { stalker.vodList(p, categoryId, genreId, page, search, deferReauth) }
         accounts?.noteServed(p)
         remember(vodPageCache, key, result, 64, epoch)
         return result
     }
     /** One page of one series drill-down level, cached in memory for this session like VOD list pages, so backing out of a season and re-entering it does not refetch its pages. */
     suspend fun vodSeriesDetailPage(p: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0", page: Int): VodDetailPage =
-        stalkerOp(p) { fetchVodSeriesDetailPage(it, categoryId, genreId, movieId, seasonId, episodeId, page) }
-    private suspend fun fetchVodSeriesDetailPage(p: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0", page: Int): VodDetailPage {
+        stalkerOp(p) { candidate, defer -> fetchVodSeriesDetailPage(candidate, categoryId, genreId, movieId, seasonId, episodeId, page, defer) }
+    private suspend fun fetchVodSeriesDetailPage(p: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0", page: Int, deferReauth: Boolean = false): VodDetailPage {
         val key = "${p.hashCode()}/drill/$categoryId/$genreId/$movieId/$seasonId/$episodeId/$page"
         val (cached, epoch) = synchronized(cacheLock) { vodDrillPageCache[key] to cacheEpoch }
         if (cached != null) return cached
-        val result = withContext(Dispatchers.Default) { stalker.vodSeriesDetailPage(p, categoryId, genreId, movieId, seasonId, episodeId, page) }
+        val result = withContext(Dispatchers.Default) { stalker.vodSeriesDetailPage(p, categoryId, genreId, movieId, seasonId, episodeId, page, deferReauth) }
         accounts?.noteServed(p)
         remember(vodDrillPageCache, key, result, 64, epoch)
         return result
     }
     suspend fun vodWatch(p: Provider, movie: VodMovie, episode: Int = 0): Watch =
-        stalkerOp(p) { fetchVodWatch(it, movie, episode) }
-    private suspend fun fetchVodWatch(p: Provider, movie: VodMovie, episode: Int = 0): Watch {
-        val watch = withContext(Dispatchers.Default) { stalker.vodWatch(p, movie, episode) }
+        stalkerOp(p) { candidate, defer -> fetchVodWatch(candidate, movie, episode, defer) }
+    private suspend fun fetchVodWatch(p: Provider, movie: VodMovie, episode: Int = 0, deferReauth: Boolean = false): Watch {
+        val watch = withContext(Dispatchers.Default) { stalker.vodWatch(p, movie, episode, deferReauth) }
         accounts?.noteServed(p)
         return watch
     }
-    suspend fun guide(p: Provider, c: Channel): List<GuideProgram> = stalkerOp(p) { fetchGuide(it, c) }
-    private suspend fun fetchGuide(p: Provider, c: Channel): List<GuideProgram> {
+    suspend fun guide(p: Provider, c: Channel): List<GuideProgram> = stalkerOp(p) { candidate, defer -> fetchGuide(candidate, c, defer) }
+    private suspend fun fetchGuide(p: Provider, c: Channel, deferReauth: Boolean = false): List<GuideProgram> {
         val key = "${p.hashCode()}/${c.id}"
         val (cached, epoch) = synchronized(cacheLock) { guideCache[key] to cacheEpoch }
         cached?.takeIf { System.currentTimeMillis() - it.first < 300000 }?.let { return it.second }
-        val result = withContext(Dispatchers.Default) { stalker.guide(p, c) }
+        val result = withContext(Dispatchers.Default) { stalker.guide(p, c, deferReauth) }
         accounts?.noteServed(p)
         remember(guideCache, key, System.currentTimeMillis() to result, 24, epoch)
         return result

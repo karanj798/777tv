@@ -87,6 +87,16 @@ internal class PortalDeniedException : UserMessage(PORTAL_DENIED_MESSAGE)
 /** The portal kept rejecting this account's token after the single re-authentication; a sibling account on the same host may serve. Message is byte-identical to the plain [UserMessage] it replaces. */
 internal class PortalAuthFailedException : UserMessage("Portal authorization failed. Check the registered MAC and optional device credentials.")
 
+/**
+ * The session's token was rejected while re-authentication was deferred:
+ * the caller (the Repository failover wrapper) decides whether a sibling
+ * account serves first and spends this account's single re-authentication
+ * only as a last resort, so a token stolen by another client (the user
+ * logging in via a different app) yields instead of being stolen back.
+ * Internal signal between the client and the wrapper; never shown.
+ */
+internal class PortalTokenDiedException : java.io.IOException()
+
 /** Verdict for a portal answer that is not a JSON envelope, from [classifyBareBody]. */
 private enum class BareBody { AUTH_FAILED, ACCESS_DENIED, EMPTY, HTML, OTHER }
 
@@ -198,7 +208,17 @@ class StalkerClient(
     // keyed by provider hash. Only touched inside session(), i.e. while
     // holding the operations mutex, like the session state above.
     private val epgInfoCache = mutableMapOf<Int, Pair<Long, Any>>()
-    private suspend fun <T> session(provider: Provider, block: suspend Session.() -> T): T = operations.withLock {
+    /**
+     * Runs [block] in [provider]'s authenticated session. A token
+     * rejection evicts the session and normally re-authenticates exactly
+     * once, after a pause. With [deferReauth] the rejection instead
+     * throws [PortalTokenDiedException] with the re-authentication left
+     * unspent, so the caller can yield to a sibling account first; a
+     * later deferred call for the same provider then spends that
+     * re-authentication as its fresh establishment (the evicted session
+     * is never reused).
+     */
+    private suspend fun <T> session(provider: Provider, deferReauth: Boolean = false, block: suspend Session.() -> T): T = operations.withLock {
         val p = validatedPortal(provider)
         repeat(2) { attempt ->
             val cached = sessions[p]
@@ -218,15 +238,16 @@ class StalkerClient(
                 // and never triggers a re-authentication.
                 sessions.remove(p)
                 s.invalidate()
+                if (deferReauth) throw PortalTokenDiedException()
                 if (attempt == 1) throw PortalAuthFailedException()
                 delayMs(REAUTH_DELAY_MS)
             }
         }
         error("Unreachable")
     }
-    suspend fun channels(provider: Provider): List<Channel> = session(provider) { channels() }
-    suspend fun catalog(provider: Provider): StalkerCatalog = session(provider) { catalog() }
-    suspend fun guide(provider: Provider, channel: Channel): List<GuideProgram> = session(provider) {
+    suspend fun channels(provider: Provider, deferReauth: Boolean = false): List<Channel> = session(provider, deferReauth) { channels() }
+    suspend fun catalog(provider: Provider, deferReauth: Boolean = false): StalkerCatalog = session(provider, deferReauth) { catalog() }
+    suspend fun guide(provider: Provider, channel: Channel, deferReauth: Boolean = false): List<GuideProgram> = session(provider, deferReauth) {
         val result = try { call("itv", "get_short_epg", mapOf("ch_id" to channel.id, "size" to "8")) }
         catch (e: HttpFailure) {
             if (e.status !in listOf(400, 404, 405, 501)) throw e
@@ -242,7 +263,7 @@ class StalkerClient(
     }
     /** Auth-only connectivity check: one empty session operation, so session creation performs exactly handshake + get_profile. */
     suspend fun probe(provider: Provider) { session(provider) { } }
-    suspend fun watch(provider: Provider, channel: Channel): Watch = session(provider) {
+    suspend fun watch(provider: Provider, channel: Channel, deferReauth: Boolean = false): Watch = session(provider, deferReauth) {
         val response = call("itv", "create_link", mapOf("cmd" to channel.command, "series" to "0", "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0") +
             provider.pin.takeIf { it.isNotBlank() }?.let { mapOf("pin" to it) }.orEmpty())
         val command = (response as? JSONObject)?.optString("cmd").orEmpty()
@@ -250,14 +271,14 @@ class StalkerClient(
         Watch(Title(channel.id, channel.name, "channel"), Stream(channel.name, media),
             headers = mapOf("User-Agent" to agent, "Referer" to address.referer), live = true, provider = provider, channel = channel)
     }
-    suspend fun vodCategories(provider: Provider): List<VodCategory> = session(provider) { vodCategories() }
-    suspend fun vodGenres(provider: Provider, category: VodCategory): List<VodCategory> = session(provider) { vodGenres(category) }
-    suspend fun vodList(provider: Provider, categoryId: String, genreId: String, page: Int, search: String = ""): VodPage = session(provider) {
+    suspend fun vodCategories(provider: Provider, deferReauth: Boolean = false): List<VodCategory> = session(provider, deferReauth) { vodCategories() }
+    suspend fun vodGenres(provider: Provider, category: VodCategory, deferReauth: Boolean = false): List<VodCategory> = session(provider, deferReauth) { vodGenres(category) }
+    suspend fun vodList(provider: Provider, categoryId: String, genreId: String, page: Int, search: String = "", deferReauth: Boolean = false): VodPage = session(provider, deferReauth) {
         vodListPage(categoryId, genreId, page, search)
     }
     /** One page of one series drill-down level (seasons, episodes or files), through one session operation. */
-    suspend fun vodSeriesDetailPage(provider: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0", page: Int): VodDetailPage =
-        session(provider) { vodDetailPage(categoryId, genreId, movieId, seasonId, episodeId, page) }
+    suspend fun vodSeriesDetailPage(provider: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0", page: Int, deferReauth: Boolean = false): VodDetailPage =
+        session(provider, deferReauth) { vodDetailPage(categoryId, genreId, movieId, seasonId, episodeId, page) }
     /**
      * Every row of one series drill-down level (seasons, episodes or
      * files), following the level's paging to its end through a
@@ -266,14 +287,14 @@ class StalkerClient(
      * session operation, so the operations mutex is released between pages
      * and other portal work is never stuck behind a long level.
      */
-    suspend fun vodSeriesDetail(provider: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0"): List<VodDetailRow> {
+    suspend fun vodSeriesDetail(provider: Provider, categoryId: String, genreId: String, movieId: String, seasonId: String = "0", episodeId: String = "0", deferReauth: Boolean = false): List<VodDetailRow> {
         val acc = VodDetailAccumulator()
         for (page in 1..MAX_DETAIL_PAGES) {
-            if (!acc.add(vodSeriesDetailPage(provider, categoryId, genreId, movieId, seasonId, episodeId, page))) break
+            if (!acc.add(vodSeriesDetailPage(provider, categoryId, genreId, movieId, seasonId, episodeId, page, deferReauth))) break
         }
         return acc.rows
     }
-    suspend fun vodWatch(provider: Provider, movie: VodMovie, episode: Int = 0): Watch = session(provider) {
+    suspend fun vodWatch(provider: Provider, movie: VodMovie, episode: Int = 0, deferReauth: Boolean = false): Watch = session(provider, deferReauth) {
         val response = call("vod", "create_link", mapOf("cmd" to movie.command, "series" to episode.toString(), "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0") +
             provider.pin.takeIf { it.isNotBlank() }?.let { mapOf("pin" to it) }.orEmpty())
         val command = (response as? JSONObject)?.optString("cmd").orEmpty()
