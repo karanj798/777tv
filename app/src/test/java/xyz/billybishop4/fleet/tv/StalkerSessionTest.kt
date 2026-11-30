@@ -350,6 +350,73 @@ class StalkerSessionTest {
         assertEquals(1, portal.handshakes)
     }
 
+    @Test fun `create link failure with a warning prefix before the auth text heals`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        // A create_link answer shaped like a PHP warning line in front of
+        // the dead-token text: the anchored match misses it, the
+        // substring check must still classify it as expiry.
+        portal.forcedBody = "Warning: session expired in /var/www/api.php on line 12\nAuthorization failed."
+        portal.forcedBodyUntilReauth = true
+        val channel = Channel("9", "News", "", command = "/media/9.mpg")
+        val watch = client.watch(p, channel)
+        assertEquals("http://cdn.example/media.mpg", watch.stream.url)
+        assertEquals(2, portal.handshakes)
+        // The healed session is reused: no third handshake.
+        client.watch(p, channel)
+        assertEquals(2, portal.handshakes)
+    }
+
+    @Test fun `access denied with trailing junk is a denial not an expiry`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.forcedBody = "Access denied. (account blocked by provider)"
+        try { client.vodCategories(p); fail("Denied portal accepted") }
+        catch (e: UserMessage) { assertTrue(e.message.orEmpty().contains("denied access")) }
+        assertEquals(1, portal.handshakes)
+    }
+
+    @Test fun `envelope text containing the auth phrase heals`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.forcedBody = """{"js":"Error: Authorization failed. Please sign in again."}"""
+        portal.forcedBodyUntilReauth = true
+        assertEquals(2, client.vodList(p, "3", "*", 1).movies.size)
+        assertEquals(2, portal.handshakes)
+    }
+
+    @Test fun `unrecognized junk body quotes a sanitized snippet of itself`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.forcedBody = "Gateway hiccup\u0007\r\n  try again later"
+        try { client.vodCategories(p); fail("Junk portal accepted") }
+        catch (e: UserMessage) {
+            val message = e.message.orEmpty()
+            assertTrue(message.contains("invalid response"))
+            assertTrue(message.contains("Reply begins: \"Gateway hiccup· try again later\""))
+        }
+        assertEquals(1, portal.handshakes)
+    }
+
+    @Test fun `html body containing the auth words still gets the web page message`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.forcedBody = "<html><body>Authorization failed — please sign in</body></html>"
+        try { client.vodCategories(p); fail("HTML portal accepted") }
+        catch (e: UserMessage) { assertTrue(e.message.orEmpty().contains("web page instead of API data")) }
+        assertEquals(1, portal.handshakes)
+    }
+
     @Test fun `vod watch sends the chosen episode to create link`() = runBlocking {
         val portal = FakePortal()
         val (client, _) = client(portal)
