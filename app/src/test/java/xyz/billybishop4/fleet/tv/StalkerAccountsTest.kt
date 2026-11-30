@@ -311,6 +311,48 @@ class StalkerAccountsTest {
         assertEquals(listOf("a", "b"), accounts.failoverOrder(all, a).map { it.id })
     }
 
+    @Test fun `editing a profile with a different mac resets its usage count and failure stamp`() {
+        val store = AccountsMemoryStore()
+        val a = provider("a", "http://portal.example/c/", mac = "00:1A:79:00:00:01")
+        val accounts = accounts(store)
+        repeat(3) { accounts.noteServed(a) }
+        accounts.noteAuthFailure(a)
+        assertEquals(3L, store.usageMap["a"]?.count)
+        assertEquals(1_000L, store.usageMap["a"]?.lastFailureMs)
+        accounts.resetIfMacChanged(a, a.copy(mac = "00:1A:79:00:00:99"))
+        // The record is gone entirely: no count to inherit, no live cooldown.
+        assertNull(store.usageMap["a"])
+    }
+
+    @Test fun `editing a profile keeping its mac preserves its usage count and failure stamp`() {
+        val store = AccountsMemoryStore()
+        val a = provider("a", "http://portal.example/c/", mac = "00:1A:79:00:00:01")
+        val accounts = accounts(store)
+        repeat(2) { accounts.noteServed(a) }
+        accounts.noteAuthFailure(a)
+        val before = store.usageMap["a"]
+        // A rename with the MAC untouched keeps the record…
+        accounts.resetIfMacChanged(a, a.copy(name = "Renamed"))
+        assertEquals(before, store.usageMap["a"])
+        // …and so does a mere respelling of the same MAC.
+        accounts.resetIfMacChanged(a, a.copy(mac = "001a79000001"))
+        assertEquals(before, store.usageMap["a"])
+    }
+
+    @Test fun `a profile whose mac was reset orders as a fresh account in selection`() {
+        val store = AccountsMemoryStore()
+        val a = provider("a", "http://portal.example/c/", mac = "00:1A:79:00:00:01")
+        val b = provider("b", "http://portal.example/c/", mac = "00:1A:79:00:00:02")
+        val accounts = accounts(store)
+        repeat(5) { accounts.noteServed(a) }
+        repeat(2) { accounts.noteServed(b) }
+        // Before the edit, b is the LFU head and a the last resort.
+        assertEquals(listOf("b", "a"), accounts.selectionOrder(listOf(a, b)).map { it.id })
+        accounts.resetIfMacChanged(a, a.copy(mac = "00:1A:79:00:00:77"))
+        // After the reset a counts as never-used: it leads the order.
+        assertEquals(listOf("a", "b"), accounts.selectionOrder(listOf(a, b)).map { it.id })
+    }
+
     @Test fun `noteServed increments only the serving profile and refreshes its lastUsed`() {
         val store = AccountsMemoryStore()
         val a = provider("a", "http://portal.example/c/")
