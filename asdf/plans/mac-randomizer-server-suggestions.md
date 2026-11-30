@@ -165,3 +165,40 @@ base64 encode doesn't do justice."
   (separate decision, like the parked history purge).
 - Changing the `Addons.kt` encoded-fragment endpoint to encryption.
 - Any change to grouping, failover, or the duplicate guard itself.
+
+## Outcome (2026-11-30)
+
+Shipped. Sequencing held: branched from main @55c3f7a, which
+contains the domain-grouping merge (b17cbc2); the tree carries the
+bulk-import and per-domain code, and the shipped APK contains both
+features. Implementation a72cf6f; merged to main as 6ade04f and
+pushed.
+
+- Tests: full pure-JVM suite 310 run / 46 failed, failure set
+  identical to the environmental baseline; new classes 8/8 pass.
+  The collision test caught a real bug during development — the
+  candidate was compared un-normalized against normalized taken
+  values (the repo's normalizedMac strips separators); fixed
+  before commit.
+- Reviews: @code-reviewer APPROVE (no blockers);
+  @security-reviewer PASS — independently cross-decrypted all
+  eight sealed fields with a separate PBKDF2/AES-GCM
+  implementation: GCM tags valid, digests match the test pins,
+  all (salt, IV) pairs unique. Two Low notes accepted by design
+  (8192 iterations is not password storage; key bytes not zeroed
+  after use — in-memory only, per the stated lifetime).
+- Gates: "APK GATE: PASS" on the delivered APK; defined-class
+  parity vs the previous build is +10 classes (the feature's),
+  zero lost; case-insensitive grep of this feature's files and
+  strings-scan of all four dexes in the built APK: zero matches
+  for every server name/host and for the contiguous passphrase.
+- APK: ~/workspace/777tv-0.14.1-dev.apk, 6,481,576 bytes,
+  SHA-256 ecab6e0a2bcc442b3cc6675316e6144a4693f0aebe0d642d5599160e973b89c5.
+  Release v0.14.1-dev3 asset replaced (size verified via gh) with
+  a notes line appended.
+- TV check for Karan: Add provider → Stalker — tap each of the
+  four suggestion buttons (the portal URL fills; nothing loads
+  until Test connection), then tap Generate beside the MAC field
+  a few times (fresh 00:1A:79 address each tap); repeat in an
+  Edit form and confirm a generated address is never one already
+  used by another profile on the same host.
