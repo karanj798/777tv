@@ -57,11 +57,11 @@ internal class SearchScreen(private val a:MainActivity):NativeScreen {
         imeOptions=EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         showSoftInputOnFocus=false
         background=StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused),a.round(PANEL,WHITE))
-            addState(intArrayOf(),a.round(PANEL))
+            addState(intArrayOf(android.R.attr.state_focused),a.round(PANEL,WHITE,radius=ThemeState.current.rowRadiusDp))
+            addState(intArrayOf(),a.round(PANEL,radius=ThemeState.current.rowRadiusDp))
         }
         setPadding(a.dp(14),a.dp(10),a.dp(14),a.dp(10))
-        val icon=a.getDrawable(R.drawable.ic_search)!!.mutate().apply { setBounds(0,0,a.dp(20),a.dp(20)) }
+        val icon=a.appIcon("search").apply { setTint(MUTED); setBounds(0,0,a.dp(20),a.dp(20)) }
         setCompoundDrawablesRelative(icon,null,null,null);compoundDrawablePadding=a.dp(10)
         setText(m.searchText);setSelection(text.length)
     }

@@ -121,7 +121,7 @@ private class ProfileCard(a:MainActivity,open:(Provider)->Unit,options:(Provider
     }
     private val more=a.action("⋯") { provider?.let(options) }.quiet()
     init {
-        orientation=HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;background=a.round(PANEL)
+        orientation=HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;background=a.round(PANEL,radius=ThemeState.current.panelRadiusDp)
         layoutParams=RecyclerView.LayoutParams(-1,a.dp(76)).apply { bottomMargin=a.dp(10) }
         addView(primary,LayoutParams(0,-1,1f));addView(more,LayoutParams(a.dp(48),a.dp(48)).apply { marginEnd=a.dp(8) })
     }
@@ -391,7 +391,7 @@ internal class DetailScreen(private val a:MainActivity,private val initial:Title
     private val metadata=a.text("",if(series)12f else 13f,MUTED).apply { maxLines=if(series)1 else 2;ellipsize=TextUtils.TruncateAt.END }
     private val episodeHeading=a.text("",13f).apply { tag="source-context";maxLines=1;ellipsize=TextUtils.TruncateAt.END }
     private val description=a.text("",if(series)13f else 14f).apply { tag="episode-description";maxLines=if(series)2 else 3;ellipsize=TextUtils.TruncateAt.END }
-    private val poster=ImageView(a).apply { tag="detail-poster";scaleType=ImageView.ScaleType.CENTER_CROP;background=a.round(PANEL);clipToOutline=true }
+    private val poster=ImageView(a).apply { tag="detail-poster";scaleType=ImageView.ScaleType.CENTER_CROP;background=a.round(PANEL,radius=ThemeState.current.cardRadiusDp);clipToOutline=true }
     private val saved=a.action("My list","Save to my list") { m.toggle(current) }.quiet()
     private val streams=StreamChoices(a,showErrors=true) { stream ->
         m.open(Route.Player(Watch(current,stream,if(series)m.selectedEpisode else null,headers=stream.headers)))
@@ -468,8 +468,15 @@ internal class DetailScreen(private val a:MainActivity,private val initial:Title
         current=m.detail?.takeIf { it.key==initial.key }?:initial
         if(capabilities.addons!==m.addons)capabilities=BrowseAddonCapabilities(m.addons)
         val inList=m.saved.any { it.key==current.key }
-        saved.text=if(inList)"✓ In My list" else "+ My list"
+        saved.text=if(inList)"In My list" else "My list"
         saved.contentDescription=if(inList)"Remove from my list" else "Save to my list";saved.isSelected=inList
+        // The state marker is the vector check/plus, tinted like the label.
+        val theme=ThemeState.current
+        saved.compoundDrawableTintList=android.content.res.ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_focused),intArrayOf(android.R.attr.state_pressed),intArrayOf()),
+            intArrayOf(theme.focusText,theme.focusText,theme.text))
+        saved.setCompoundDrawablesRelative(a.appIcon(if(inList)"check" else "plus").apply { setBounds(0,0,a.dp(15),a.dp(15)) },null,null,null)
+        saved.compoundDrawablePadding=a.dp(7)
         if(series && !m.busy)restoredEpisodeId?.let { id ->
             current.episodes.firstOrNull { it.id==id }?.let { episode ->
                 restoredEpisodeId=null
@@ -482,7 +489,7 @@ internal class DetailScreen(private val a:MainActivity,private val initial:Title
         if(last!=current) {
             orderedEpisodes=current.episodes.sortedWith(compareBy({ it.season },{ it.number }))
             last=current;title.text=current.name
-            metadata.text=listOf(current.year,current.rating.takeIf { it.isNotBlank() }?.let { "★ $it" }.orEmpty(),current.genres.joinToString(" · ")).filter { it.isNotBlank() }.joinToString(" · ")
+            metadata.text=listOf(current.year,current.rating.takeIf { it.isNotBlank() }.orEmpty(),current.genres.joinToString(" · ")).filter { it.isNotBlank() }.joinToString(" · ")
             metadata.visibility=if(series)View.VISIBLE else if(metadata.text.isEmpty())View.GONE else View.VISIBLE
             a.artwork.show(poster,m.repository.artwork(current.poster),a.dp(posterWidth),a.dp(posterHeight))
         }

@@ -22,10 +22,10 @@ import coil.request.ImageRequest
 internal class LiveChannelRow(private val a: MainActivity,
     click: (Channel, View) -> Unit, toggle: (Channel) -> Unit) : View(a) {
     private val namePaint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color=WHITE;textSize=14*a.resources.displayMetrics.scaledDensity;typeface=Typeface.DEFAULT_BOLD
+        color=WHITE;textSize=ThemeState.current.rowTitleSp*a.resources.displayMetrics.scaledDensity;typeface=Typeface.DEFAULT_BOLD
     }
     private val numberPaint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=MUTED;textSize=11*a.resources.displayMetrics.scaledDensity }
-    private val starPaint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=WHITE;textSize=15*a.resources.displayMetrics.scaledDensity }
+    private val starIcon=a.appIcon("star-filled")
     private var channel:Channel?=null
     private var favorite=false
     private var showGroup=true
@@ -39,11 +39,11 @@ internal class LiveChannelRow(private val a: MainActivity,
     private var generation=0
     private var textX=0f
     init {
-        layoutParams=RecyclerView.LayoutParams(-1,a.dp(58)).apply { bottomMargin=a.dp(3) }
+        layoutParams=RecyclerView.LayoutParams(-1,a.dp(58)).apply { bottomMargin=a.dp(ThemeState.current.rowGapDp) }
         isFocusable=true;isFocusableInTouchMode=true;isClickable=true;isLongClickable=true
         background=StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused),a.round(ThemeState.current.channelFocusFill,ThemeState.current.focusStroke))
-            addState(intArrayOf(android.R.attr.state_selected),a.round(PANEL))
+            addState(intArrayOf(android.R.attr.state_focused),a.round(ThemeState.current.channelFocusFill,ThemeState.current.focusStroke,radius=ThemeState.current.focusRadiusDp))
+            addState(intArrayOf(android.R.attr.state_selected),a.round(PANEL,radius=ThemeState.current.rowRadiusDp))
             addState(intArrayOf(),a.round(android.graphics.Color.TRANSPARENT))
         }
         setOnClickListener { v -> channel?.let { click(it,v) } }
@@ -119,14 +119,18 @@ internal class LiveChannelRow(private val a: MainActivity,
         val theme=ThemeState.current
         namePaint.color=if(isFocused)theme.focusText else theme.text
         numberPaint.color=if(isFocused)theme.focusMuted else theme.muted
-        starPaint.color=if(isFocused)theme.focusText else theme.text
         val first=nameLayout?:return;val second=numberLayout
         val top=(height-first.height-(second?.let { it.height+a.dp(4) }?:0))/2f
         canvas.save();canvas.translate(textX,top);first.draw(canvas)
         if(second!=null) { canvas.translate(0f,(first.height+a.dp(4)).toFloat());second.draw(canvas) };canvas.restore()
         logo?.draw(canvas)
-        if(favorite)canvas.drawText("★",(if(layoutDirection==LAYOUT_DIRECTION_RTL)a.dp(9) else width-a.dp(25)).toFloat(),
-            (height-starPaint.ascent()-starPaint.descent())/2f,starPaint)
+        if(favorite) {
+            // The vector star, tinted like the row text so it follows focus.
+            val size=a.dp(16);val left=if(layoutDirection==LAYOUT_DIRECTION_RTL)a.dp(9) else width-a.dp(25)
+            starIcon.setTint(if(isFocused)theme.focusText else theme.text)
+            starIcon.setBounds(left,(height-size)/2,left+size,(height+size)/2)
+            starIcon.draw(canvas)
+        }
     }
     override fun verifyDrawable(who:Drawable)=who===logo || super.verifyDrawable(who)
     override fun onInitializeAccessibilityNodeInfo(info:AccessibilityNodeInfo) {

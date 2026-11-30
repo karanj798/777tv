@@ -74,7 +74,7 @@ class LiveNavigationTest : NativeTestBase() {
         await { device.findObject(By.desc("Picture controls"))!=null && ui { !a.hasWindowFocus() } }
         assertSame(preview,ui { a.activePlayer })
         assertTrue(tagged("channels")?.isShown==true)
-        assertTrue(tagged("vod-controls")?.isShown!=true)
+        assertTrue(tagged("player-controls")?.isShown!=true)
         click("Done")
         await { device.findObject(By.desc("Picture controls"))==null && ui { a.hasWindowFocus() && find("Live TV options")?.hasFocus()==true } }
         assertSame(preview,ui { a.activePlayer });assertEquals(before,links())

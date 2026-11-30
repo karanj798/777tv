@@ -48,8 +48,8 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
     private val pictureMain=Handler(Looper.getMainLooper())
     private var pausedPictureAnchor:Long?=null
     private var pausedPictureRefresh:Runnable?=null
-    private var controls: VodControls? = null
-    private var liveControls: LiveControls? = null
+    private var controls: PlayerControls? = null
+    private var guideFetchedAt = 0L
     private var buffering: View? = null
     private var exoDecoder=""
     val snapshot: PlaybackSnapshot? get() = player?.let { exo ->
@@ -143,23 +143,19 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES;contentDescription="Buffering video"
             visibility=if(p.playbackState==Player.STATE_READY || p.playbackState==Player.STATE_ENDED)View.GONE else View.VISIBLE
         }.also { view.addView(it,FrameLayout.LayoutParams(-2,-2,Gravity.CENTER)) }
-        if(!w.live) {
-            controls=VodControls(a,w,p,prefs.seekSeconds,
-                focusVideo={ playerView?.requestFocus() },
-                tracks={ type,done -> if(mediaPlayer===p)done(exoTracks(p,type)) },
-                selectTrack={ type,id -> if(mediaPlayer===p)selectExoTrack(p,type,id) },
-                controlsInset={ bottom ->
-                    playerView?.subtitleView?.setPadding(0,0,0,if(bottom>0)bottom+a.dp(8) else 0)
-                },pictureControls={ showPictureControls() }).also { c ->
-                view.addView(c.view,FrameLayout.LayoutParams(-1,-1))
-                playerView?.setOnClickListener { c.show() }
-                c.show()
-            }
-        } else {
-            liveControls=LiveControls(a,w,p,focusVideo={ playerView?.requestFocus() }).also { c ->
-                view.addView(c.view,FrameLayout.LayoutParams(-1,-1))
-                playerView?.setOnClickListener { c.show() }
-            }
+        // One player UI for Live and VOD alike (PlayerControls branches
+        // on w.live for its data only). Live additionally gets the
+        // channel's guide fed in for the seek slot's programme progress.
+        controls=PlayerControls(a,w,p,prefs.seekSeconds,
+            focusVideo={ playerView?.requestFocus() },
+            tracks={ type,done -> if(mediaPlayer===p)done(exoTracks(p,type)) },
+            selectTrack={ type,id -> if(mediaPlayer===p)selectExoTrack(p,type,id) },
+            controlsInset={ bottom ->
+                playerView?.subtitleView?.setPadding(0,0,0,if(bottom>0)bottom+a.dp(8) else 0)
+            },pictureControls={ showPictureControls() }).also { c ->
+            view.addView(c.view,FrameLayout.LayoutParams(-1,-1))
+            playerView?.setOnClickListener { c.show() }
+            if(!w.live)c.show() else refreshGuide(c,w)
         }
         session=MediaSession.Builder(a,p).build()
         p.addListener(object:Player.Listener{
@@ -192,6 +188,13 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
             var diagnosticAt=0L
             while(isActive&&mediaPlayer===p){
                 delay(4000);val position=p.currentPosition
+                if(w.live)controls?.let { c ->
+                    // Keep the Live seek slot honest: refetch the guide
+                    // (repository-cached) once the current programme has
+                    // ended or none covered now, at most once a minute.
+                    val nowMs=System.currentTimeMillis()
+                    if(currentProgram(c.livePrograms,nowMs)==null && nowMs-guideFetchedAt>60_000)refreshGuide(c,w)
+                }
                 if(position>lastPosition+100||!p.playWhenReady)movedAt=SystemClock.elapsedRealtime()
                 lastPosition=position;m.saveProgress(w,position,p.duration)
                 player?.takeIf{it.playWhenReady && SystemClock.elapsedRealtime()-diagnosticAt>=15000}?.let { exo ->
@@ -202,14 +205,31 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
             }
         }
     }
+    /**
+     * Feeds the unified controls the playing channel's guide (cached in
+     * the repository) for the Live seek slot. Refetched by the progress
+     * loop when the current programme has ended or none was found.
+     */
+    private fun refreshGuide(target: PlayerControls, w: Watch) {
+        val provider=w.provider?:return;val channel=w.channel?:return
+        guideFetchedAt=System.currentTimeMillis()
+        a.lifecycleScope.launch {
+            val programs=runCatching { m.repository.guide(provider,channel) }.getOrNull()
+            if(!closed && controls===target && programs!=null)target.livePrograms=programs
+        }
+    }
     fun showPictureControls() {
         if(closed || player==null || pictureDialog?.isShowing==true)return
-        controls?.dismiss();liveControls?.dismiss()
+        controls?.dismiss()
         pictureDialog=showPictureControls(a,picture,::setPicture,actualPicture={picture},restoreAnchor=false) {
             pictureDialog=null
             if(!closed && fullscreen) {
-                controls?.show(false)
-                view.post { (view.findTag("vod-options")?:playerView)?.requestFocus() }
+                // VOD re-shows its overlay (its behavior before the merge);
+                // Live just returns focus to the video surface, as it did.
+                if(!original.live) {
+                    controls?.show(false)
+                    view.post { (view.findTag("player-options")?:playerView)?.requestFocus() }
+                } else view.post { playerView?.requestFocus() }
             }
         }
     }
@@ -300,7 +320,6 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
         if(!keepPictureControls) { pictureDialog?.dismiss();pictureDialog=null;pictureResult=null;pendingPictureFrame=false }
         progressJob?.cancel();progressJob=null
         controls?.close();controls=null
-        liveControls?.close();liveControls=null
         buffering=null
         val p=mediaPlayer;mediaPlayer=null;player=null;exoDecoder=""
         if(p!=null)playIntent=p.playWhenReady
@@ -340,11 +359,9 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
             if(event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0)showPictureControls()
             return true
         }
-        liveControls?.let { return it.dispatchKey(event) }
-        if(event.keyCode in listOf(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,KeyEvent.KEYCODE_MEDIA_REWIND,KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD,KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD,KeyEvent.KEYCODE_MEDIA_NEXT,KeyEvent.KEYCODE_MEDIA_PREVIOUS,KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER))return true
-        return false
+        return controls?.dispatchKey(event)?:false
     }
-    fun dismissControls():Boolean = controls?.dismiss()==true || liveControls?.dismiss()==true
+    fun dismissControls():Boolean = controls?.dismiss()==true
 }
 
 private fun exoTracks(p:Player,type:Int):List<PlaybackTrack> {

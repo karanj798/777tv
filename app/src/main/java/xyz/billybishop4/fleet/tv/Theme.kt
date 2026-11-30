@@ -1,12 +1,15 @@
 package xyz.billybishop4.fleet.tv
 
 /**
- * Role-based color tokens for the selectable app skins. Views resolve
- * colors through these roles (via the NativeUi getters and helpers), so
- * a skin is only a different set of values — never different layout or
- * behavior. The Default skin pins the exact colors the app shipped
- * with; TiviMate follows the approved 777tv-minimal-ui study (near-black
- * navy, solid white focus pill with dark text, #2F80ED accent).
+ * Role-based tokens for the selectable app skins: colors plus the
+ * geometry/type scale of the reskin. Views resolve both through
+ * these roles (via the NativeUi getters and helpers), so a skin is
+ * only a different set of values — never different code paths. The
+ * Default skin pins the exact colors AND geometry the app shipped
+ * with; TiviMate follows the approved target board
+ * (777tv-tivimate-target-skin): near-black navy, capsule white
+ * focus pill with dark text and breathing room, separated rounded
+ * rows, #2F80ED accent, stepped-up type.
  */
 internal data class AppTheme(
     val background: Int,
@@ -26,6 +29,34 @@ internal data class AppTheme(
     val prominentText: Int,
     val seekProgress: Int,
     val focusRing: Int,
+    // Shape/type tokens (reskin). Default = today's exact values at
+    // the consuming sites, pinned by ThemeTest.
+    /** Corner radius of the focused/pressed fill (buttons, rows, channel rows). 999 = capsule. */
+    val focusRadiusDp: Int,
+    /** Corner radius of resting/selected fills and field inputs. */
+    val rowRadiusDp: Int,
+    /** Corner radius of poster/card artwork. */
+    val cardRadiusDp: Int,
+    /** Corner radius of dialog windows and panel surfaces. */
+    val panelRadiusDp: Int,
+    /** Corner radius of the player icon buttons' focused fill. 999 = capsule. */
+    val controlRadiusDp: Int,
+    /** Bottom gap under channel rows and category/group buttons. */
+    val rowGapDp: Int,
+    /** Bottom/side gap under VOD list rows and poster cards. */
+    val listGapDp: Int,
+    /** Screen heading size (heading()). */
+    val screenTitleSp: Float,
+    /** Primary text size of channel rows and setting rows. */
+    val rowTitleSp: Float,
+    /** Primary text size of VOD browse rows. */
+    val vodRowTitleSp: Float,
+    /** Stroke width of the focused poster ring. */
+    val posterRingDp: Int,
+    /** Static scale of the focused poster image (a state, never animated). */
+    val posterFocusScale: Float,
+    /** Focused poster label goes bold white; resting label muted. */
+    val posterFocusEmphasis: Boolean,
 ) {
     companion object {
         val Default = AppTheme(
@@ -46,6 +77,19 @@ internal data class AppTheme(
             prominentText = 0xFF080808.toInt(),
             seekProgress = 0xFFFFFFFF.toInt(),
             focusRing = 0xFFFFD600.toInt(),
+            focusRadiusDp = 16,
+            rowRadiusDp = 16,
+            cardRadiusDp = 16,
+            panelRadiusDp = 16,
+            controlRadiusDp = 12,
+            rowGapDp = 3,
+            listGapDp = 6,
+            screenTitleSp = 25f,
+            rowTitleSp = 14f,
+            vodRowTitleSp = 17f,
+            posterRingDp = 2,
+            posterFocusScale = 1f,
+            posterFocusEmphasis = false,
         )
         val TiviMate = AppTheme(
             background = 0xFF0B0F14.toInt(),
@@ -65,6 +109,19 @@ internal data class AppTheme(
             prominentText = 0xFFFFFFFF.toInt(),
             seekProgress = 0xFF2F80ED.toInt(),
             focusRing = 0xFF2F80ED.toInt(),
+            focusRadiusDp = 999,
+            rowRadiusDp = 14,
+            cardRadiusDp = 16,
+            panelRadiusDp = 18,
+            controlRadiusDp = 999,
+            rowGapDp = 8,
+            listGapDp = 8,
+            screenTitleSp = 28f,
+            rowTitleSp = 19f,
+            vodRowTitleSp = 19f,
+            posterRingDp = 4,
+            posterFocusScale = 1.06f,
+            posterFocusEmphasis = true,
         )
     }
 }

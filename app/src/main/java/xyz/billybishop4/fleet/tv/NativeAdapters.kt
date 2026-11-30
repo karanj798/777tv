@@ -52,22 +52,42 @@ internal class PosterCard(context: Context, private val loader: ArtworkLoader, p
         orientation = VERTICAL; pad(4); isFocusable = true; isFocusableInTouchMode=true; isClickable = true
         if(android.os.Build.VERSION.SDK_INT>=26)defaultFocusHighlightEnabled=false
         layoutParams = RecyclerView.LayoutParams(if (horizontal) context.dp(widthDp + 10) else ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = context.dp(6); bottomMargin = context.dp(6)
+            marginEnd = context.dp(ThemeState.current.listGapDp); bottomMargin = context.dp(ThemeState.current.listGapDp)
         }
         image.scaleType = ImageView.ScaleType.CENTER_CROP
-        image.clipToOutline = true; image.background = context.round(PANEL)
+        image.clipToOutline = true; image.background = context.round(PANEL, radius = ThemeState.current.cardRadiusDp)
         image.setDuplicateParentStateEnabled(true)
         image.foreground = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused),context.round(Color.TRANSPARENT,WHITE))
-            addState(intArrayOf(),context.round(Color.TRANSPARENT))
+            val theme = ThemeState.current
+            addState(intArrayOf(android.R.attr.state_focused),context.round(Color.TRANSPARENT,WHITE,radius = theme.cardRadiusDp, strokeDp = theme.posterRingDp))
+            addState(intArrayOf(),context.round(Color.TRANSPARENT,radius = theme.cardRadiusDp))
         }
         add(image, height = context.dp(widthDp * 3 / 2)); gap(6)
         label.maxLines = 1; label.ellipsize = TextUtils.TruncateAt.END; add(label); gap(4)
         setOnClickListener { title?.let { value -> open?.invoke(value) } }
+        setOnFocusChangeListener { _, _ -> applyFocusState() }
+        applyFocusState()
+    }
+    /**
+     * The poster-focus treatment beyond the ring: under TiviMate the
+     * focused poster is statically enlarged and its label goes bold
+     * white (muted at rest). Default's tokens (scale 1f, emphasis
+     * off) leave the card exactly as it shipped.
+     */
+    private fun applyFocusState() {
+        val theme = ThemeState.current
+        val focused = isFocused
+        image.scaleX = if (focused) theme.posterFocusScale else 1f
+        image.scaleY = if (focused) theme.posterFocusScale else 1f
+        if (theme.posterFocusEmphasis) {
+            label.typeface = if (focused) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+            label.setTextColor(if (focused) theme.text else theme.muted)
+        }
     }
     fun bind(value: Title, click: (Title) -> Unit) {
         open = click; title = value; contentDescription = value.name; tag = "title:${value.key}"; label.text = value.name
         image.refreshDrawableState()
+        applyFocusState()
         loader.show(image, model.repository.artwork(value.poster), context.dp(widthDp), context.dp(widthDp * 3 / 2))
     }
     fun release() { image.dispose(); image.setImageDrawable(null); image.tag = null; title = null; open = null }

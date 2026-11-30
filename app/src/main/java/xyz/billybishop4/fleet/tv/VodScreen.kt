@@ -79,7 +79,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private val emptyMessage = a.text("", 12f, MUTED).apply { gravity = Gravity.CENTER }
     private val emptyAction = a.action("", "VOD recovery") {}.quiet().apply { visibility = View.GONE }
     private val detailPoster = ImageView(a).apply {
-        scaleType = ImageView.ScaleType.FIT_CENTER; clipToOutline = true; background = a.round(PANEL)
+        scaleType = ImageView.ScaleType.FIT_CENTER; clipToOutline = true; background = a.round(PANEL, radius = ThemeState.current.cardRadiusDp)
     }
     private val detailName = a.text("", 18f, bold = true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
     private val detailMeta = a.text("", 13f, MUTED)
@@ -270,7 +270,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private fun recyclerView(tag: String) = RecyclerView(a).apply { this.tag = tag; tune(6) }
     /** Category list button in the same style as the Live TV group list. */
     private fun navButton(width: Int) = a.action("") {}.apply {
-        layoutParams = RecyclerView.LayoutParams(width, a.dp(46)).apply { bottomMargin = a.dp(3); marginEnd = a.dp(6) }
+        layoutParams = RecyclerView.LayoutParams(width, a.dp(46)).apply { bottomMargin = a.dp(ThemeState.current.rowGapDp); marginEnd = a.dp(6) }
         gravity = Gravity.START or Gravity.CENTER_VERTICAL; maxLines = 2
         includeFontPadding = false
         setPadding(a.dp(16), a.dp(4), a.dp(16), a.dp(4))
@@ -641,7 +641,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
             return
         }
         detailName.text = movie.name
-        detailMeta.text = listOf(if (movie.isSeries) "Series" else null, movie.year, movie.rating.takeIf { it.isNotBlank() }?.let { "★ $it" }, movie.duration.takeIf { it.isNotBlank() }?.let { "$it min" })
+        detailMeta.text = listOf(if (movie.isSeries) "Series" else null, movie.year, movie.rating.takeIf { it.isNotBlank() }, movie.duration.takeIf { it.isNotBlank() }?.let { "$it min" })
             .filter { !it.isNullOrBlank() }.joinToString(" · ")
         detailGenres.text = movie.genres
         detailDescription.text = movie.description
@@ -653,11 +653,17 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     private fun refreshFavoriteButton() {
         val movie = selectedMovie ?: return
         favoriteButton.visibility = View.VISIBLE
-        if (isFavorite(movie)) {
-            favoriteButton.text = "★ Favorited"; favoriteButton.contentDescription = "Remove from favorites"
-        } else {
-            favoriteButton.text = "Favorite"; favoriteButton.contentDescription = "Add to favorites"
-        }
+        val favorite = isFavorite(movie)
+        favoriteButton.text = if (favorite) "Favorited" else "Favorite"
+        favoriteButton.contentDescription = if (favorite) "Remove from favorites" else "Add to favorites"
+        // The state star is the vector icon, tinted like the button's label.
+        val theme = ThemeState.current
+        favoriteButton.compoundDrawableTintList = android.content.res.ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+            intArrayOf(theme.focusText, theme.focusText, theme.text))
+        val star = a.appIcon(if (favorite) "star-filled" else "star-outline").apply { setBounds(0, 0, a.dp(16), a.dp(16)) }
+        favoriteButton.setCompoundDrawablesRelative(star, null, null, null)
+        favoriteButton.compoundDrawablePadding = a.dp(8)
     }
     /**
      * Toggles the selected title in the local favorites store. The
@@ -1143,14 +1149,14 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
      */
     private class VodListRow(private val a: MainActivity) : LinearLayout(a) {
         private val thumb = ImageView(a).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; background = a.round(PANEL)
+            scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; background = a.round(PANEL, radius = ThemeState.current.cardRadiusDp)
         }
-        private val name = a.text("", 17f, bold = true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; focusAwareText() }
+        private val name = a.text("", ThemeState.current.vodRowTitleSp, bold = true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; focusAwareText() }
         private val meta = a.text("", 13f, MUTED).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; focusAwareText(muted = true) }
         init {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; pad(8)
             isFocusable = true; isFocusableInTouchMode = true; isClickable = true
-            layoutParams = RecyclerView.LayoutParams(-1, a.dp(88)).apply { bottomMargin = a.dp(6) }
+            layoutParams = RecyclerView.LayoutParams(-1, a.dp(88)).apply { bottomMargin = a.dp(ThemeState.current.listGapDp) }
             background = a.listFocusBackground(ThemeState.current.selectedFill, Color.TRANSPARENT)
             addView(thumb, LayoutParams(a.dp(THUMB_WIDTH_DP), a.dp(THUMB_HEIGHT_DP)).apply { marginEnd = a.dp(14) })
             addView(a.column().apply { setDuplicateParentStateEnabled(true); add(name); gap(5); add(meta) }, LayoutParams(0, -2, 1f))
@@ -1163,7 +1169,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
                     contentDescription = movie.name
                     thumb.visibility = View.VISIBLE
                     name.text = movie.name
-                    meta.text = listOf(if (row.fav) "★ Favorite" else null, if (movie.isSeries) "Series" else null, movie.year, movie.genres)
+                    meta.text = listOf(if (row.fav) "Favorite" else null, if (movie.isSeries) "Series" else null, movie.year, movie.genres)
                         .filter { !it.isNullOrBlank() }.joinToString(" · ")
                     a.artwork.show(thumb, a.model.repository.artwork(movie.poster), a.dp(THUMB_WIDTH_DP), a.dp(THUMB_HEIGHT_DP))
                 }

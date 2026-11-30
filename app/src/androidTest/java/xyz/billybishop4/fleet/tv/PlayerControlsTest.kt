@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.regex.Pattern
 
 /** Generated loopback video only. Every user key passes through the real TV window. */
-class VodControlsTest : NativeTestBase() {
+class PlayerControlsTest : NativeTestBase() {
     private var observedPlayer: Player? = null
     private val seekEvents = AtomicInteger()
     private val seekListener = object : Player.Listener {
@@ -64,8 +64,8 @@ class VodControlsTest : NativeTestBase() {
             val player = a.activePlayer
             player != null && player.duration > 0 && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
         } }
-        if (tagged("vod-controls")?.isShown != true) key(KeyEvent.KEYCODE_DPAD_CENTER)
-        await { tagged("vod-controls")?.isShown == true && tagged("vod-progress")?.isEnabled == true && ui { a.window.decorView.findTag("vod-play-pause")?.hasFocus() == true } }
+        if (tagged("player-controls")?.isShown != true) key(KeyEvent.KEYCODE_DPAD_CENTER)
+        await { tagged("player-controls")?.isShown == true && tagged("player-progress")?.isEnabled == true && ui { a.window.decorView.findTag("player-play-pause")?.hasFocus() == true } }
     }
     @After fun stop() { stopObservingSeeks(); ui { a.model.showProfiles() }; await { ui { a.activePlayer == null } } }
     private fun choose(label: String) {
@@ -80,16 +80,16 @@ class VodControlsTest : NativeTestBase() {
         val label = option.text.orEmpty(); option.click(); return label
     }
     // The split buttons open their track chooser directly in one press:
-    // "vod-subtitles" -> chooseTrack(C.TRACK_TYPE_TEXT), "vod-audio" -> chooseTrack(C.TRACK_TYPE_AUDIO).
+    // "player-subtitles" -> chooseTrack(C.TRACK_TYPE_TEXT), "player-audio" -> chooseTrack(C.TRACK_TYPE_AUDIO).
     private fun tracksMenu(tag: String) {
         ui { a.window.decorView.findTag(tag)!!.requestFocus() }
         key(KeyEvent.KEYCODE_DPAD_CENTER)
     }
     private fun focusedTimeline() {
-        try { await { tagged("vod-progress")?.hasFocus() == true } }
+        try { await { tagged("player-progress")?.hasFocus() == true } }
         catch (failure: AssertionError) {
             throw AssertionError(ui {
-                val target = a.window.decorView.findTag("vod-progress")
+                val target = a.window.decorView.findTag("player-progress")
                 "Timeline focus: engine=${info().optString("engine")}, duration=${a.activePlayer?.duration}, enabled=${target?.isEnabled}, focusable=${target?.isFocusable}, touchFocusable=${target?.isFocusableInTouchMode}, touchMode=${target?.isInTouchMode}, focus=${a.currentFocus?.tag}"
             }, failure)
         }
@@ -125,7 +125,7 @@ class VodControlsTest : NativeTestBase() {
             val player = a.activePlayer
             player != null && player.playbackState == Player.STATE_READY && !player.playWhenReady &&
                 kotlin.math.abs(player.currentPosition - position) < 1500 && a.model.route is Route.Player &&
-                a.window.decorView.findTag("vod-controls")?.isShown != true && a.window.decorView.findTag("playback-buffering")?.isShown != true
+                a.window.decorView.findTag("player-controls")?.isShown != true && a.window.decorView.findTag("playback-buffering")?.isShown != true
         }
         fun picture(frame: VideoRoi?) = frame != null && frame.bright > .5 && frame.colored > .3 && frame.colors >= 4
         var first: VideoRoi? = null
@@ -149,16 +149,16 @@ class VodControlsTest : NativeTestBase() {
     }
     @Test fun okRevealsWithoutPausingThenActivatesOnceAndBackDismissesBeforeLeaving() {
         start()
-        key(KeyEvent.KEYCODE_BACK); await { tagged("vod-controls")?.isShown == false }
+        key(KeyEvent.KEYCODE_BACK); await { tagged("player-controls")?.isShown == false }
         assertTrue(ui { a.activePlayer!!.playWhenReady })
         key(KeyEvent.KEYCODE_DPAD_CENTER)
-        await { tagged("vod-controls")?.isShown == true && tagged("vod-play-pause")?.hasFocus() == true }
+        await { tagged("player-controls")?.isShown == true && tagged("player-play-pause")?.hasFocus() == true }
         assertTrue("Revealing controls paused ExoPlayer", ui { a.activePlayer!!.playWhenReady })
         key(KeyEvent.KEYCODE_DPAD_CENTER); await { ui { !a.activePlayer!!.playWhenReady } }
         SystemClock.sleep(5200)
-        assertTrue("Paused controls auto-hid in ExoPlayer", tagged("vod-controls")?.isShown == true)
+        assertTrue("Paused controls auto-hid in ExoPlayer", tagged("player-controls")?.isShown == true)
         screenshot("ios-vod-exoplayer")
-        key(KeyEvent.KEYCODE_BACK); await { tagged("vod-controls")?.isShown == false }
+        key(KeyEvent.KEYCODE_BACK); await { tagged("player-controls")?.isShown == false }
         assertTrue(ui { a.model.route is Route.Player })
         key(KeyEvent.KEYCODE_BACK); await { ui { a.model.route !is Route.Player && a.activePlayer == null } }
     }
@@ -170,7 +170,7 @@ class VodControlsTest : NativeTestBase() {
         val initial = info().optLong("positionMs")
         fun at(offset: Long) = kotlin.math.abs(info().optLong("positionMs") - (initial + offset)) < 1200
         fun sought(offset: Long, events: Int) = await(15000) { at(offset) && seekCount() == events }
-        val bar = tagged("vod-progress") as SeekBar
+        val bar = tagged("player-progress") as SeekBar
         val originalProgress = ui { bar.progress }
         key(KeyEvent.KEYCODE_DPAD_RIGHT); sought(10000, 1)
         await { ui { bar.progress > originalProgress } }
@@ -179,16 +179,16 @@ class VodControlsTest : NativeTestBase() {
         key(KeyEvent.KEYCODE_DPAD_LEFT); sought(10000, 3)
         assertFalse(ui { a.activePlayer!!.playWhenReady })
 
-        ui { a.window.decorView.findTag("vod-options")!!.requestFocus() }
+        ui { a.window.decorView.findTag("player-options")!!.requestFocus() }
         SystemClock.sleep(300)
         assertEquals("Changing focus issued another seek in ExoPlayer", 3, seekCount())
         assertTrue(at(10000))
         ui { bar.requestFocus() }
-        key(KeyEvent.KEYCODE_DPAD_DOWN); await { tagged("vod-play-pause")?.hasFocus() == true }
-        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("vod-forward")?.hasFocus() == true }
+        key(KeyEvent.KEYCODE_DPAD_DOWN); await { tagged("player-play-pause")?.hasFocus() == true }
+        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("player-forward")?.hasFocus() == true }
         key(KeyEvent.KEYCODE_DPAD_CENTER); sought(20000, 4)
         key(KeyEvent.KEYCODE_DPAD_LEFT); key(KeyEvent.KEYCODE_DPAD_LEFT)
-        await { tagged("vod-rewind")?.hasFocus() == true }
+        await { tagged("player-rewind")?.hasFocus() == true }
         key(KeyEvent.KEYCODE_DPAD_CENTER); sought(10000, 5)
         assertFalse("Skipping resumed paused playback in ExoPlayer", ui { a.activePlayer!!.playWhenReady })
 
@@ -205,18 +205,18 @@ class VodControlsTest : NativeTestBase() {
         // strip, its height is exactly the inset publishInset() derives (controls height - panel
         // top), and it equals the sum of its measured children.
         assertTrue("Player panel is the whole bottom block, not the old 48dp strip in ExoPlayer",
-            ui { tagged("vod-panel")!!.height > a.dp(48) })
+            ui { tagged("player-panel")!!.height > a.dp(48) })
         assertEquals("Player panel height is the bottom-block height publishInset uses in ExoPlayer",
-            ui { val controls = tagged("vod-controls")!!; val panel = tagged("vod-panel")!!; controls.height - panel.top },
-            ui { tagged("vod-panel")!!.height })
+            ui { val controls = tagged("player-controls")!!; val panel = tagged("player-panel")!!; controls.height - panel.top },
+            ui { tagged("player-panel")!!.height })
         assertEquals("Player panel height equals its measured content (title block + seek bar + control row) in ExoPlayer",
-            ui { val panel = tagged("vod-panel") as android.view.ViewGroup; (0 until panel.childCount).sumOf { panel.getChildAt(it).height } },
-            ui { tagged("vod-panel")!!.height })
+            ui { val panel = tagged("player-panel") as android.view.ViewGroup; (0 until panel.childCount).sumOf { panel.getChildAt(it).height } },
+            ui { tagged("player-panel")!!.height })
         screenshot("ios-vod-seek-exoplayer")
 
         val playingAt = info().optLong("positionMs")
         key(KeyEvent.KEYCODE_MEDIA_PLAY); focusedTimeline()
-        await(7500) { tagged("vod-controls")?.isShown == false }
+        await(7500) { tagged("player-controls")?.isShown == false }
         await(15000) { info().optBoolean("playing") && info().optLong("positionMs") >= playingAt + 3000 }
         assertTrue("Auto-hide left playback in ExoPlayer", ui { a.model.route is Route.Player })
         assertTrue("Auto-hide interrupted playback in ExoPlayer", info().optBoolean("playing") && info().optLong("positionMs") >= playingAt + 3000)
@@ -246,7 +246,7 @@ class VodControlsTest : NativeTestBase() {
         event(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.ACTION_DOWN, down, down + 2700, 4)
         val duration = ui { a.activePlayer!!.duration }
         seeked(duration)
-        await { ui { (tagged("vod-progress") as SeekBar).let { it.progress >= it.max - 100 } } }
+        await { ui { (tagged("player-progress") as SeekBar).let { it.progress >= it.max - 100 } } }
 
         event(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.ACTION_DOWN, down, SystemClock.uptimeMillis(), 5); seeked(duration - 10000)
         event(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.ACTION_UP, down, SystemClock.uptimeMillis(), 0)
@@ -257,36 +257,36 @@ class VodControlsTest : NativeTestBase() {
         val secondDown = SystemClock.uptimeMillis()
         event(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.ACTION_DOWN, secondDown, secondDown, 0); seeked(duration - 20000)
         event(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.ACTION_DOWN, secondDown, secondDown + 600, 1); seeked(duration - 40000)
-        ui { a.window.decorView.findTag("vod-options")!!.requestFocus() }
-        ui { a.window.decorView.findTag("vod-progress")!!.requestFocus() }
+        ui { a.window.decorView.findTag("player-options")!!.requestFocus() }
+        ui { a.window.decorView.findTag("player-progress")!!.requestFocus() }
         event(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.ACTION_DOWN, secondDown, SystemClock.uptimeMillis(), 2); seeked(duration - 50000)
         event(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.ACTION_UP, secondDown, SystemClock.uptimeMillis(), 0)
         key(KeyEvent.KEYCODE_DPAD_DOWN); key(KeyEvent.KEYCODE_DPAD_RIGHT)
-        await { tagged("vod-forward")?.hasFocus() == true }
+        await { tagged("player-forward")?.hasFocus() == true }
         key(KeyEvent.KEYCODE_DPAD_CENTER); seeked(duration - 40000)
         key(KeyEvent.KEYCODE_DPAD_UP); focusedTimeline()
         repeat(3) { key(KeyEvent.KEYCODE_DPAD_LEFT) }; seeked(0)
-        await { ui { (tagged("vod-progress") as SeekBar).progress <= 100 } }
+        await { ui { (tagged("player-progress") as SeekBar).progress <= 100 } }
         assertFalse(ui { a.activePlayer!!.playWhenReady })
     }
     @Test fun directionsAndPictureButtonOpenSlidersDirectlyAndRetainPlaybackSettings() {
         start(preferences = Preferences(speed = 1.25f, videoFit = "Zoom"))
         ui { a.activePlayer!!.pause() }
         key(KeyEvent.KEYCODE_DPAD_UP); focusedTimeline()
-        key(KeyEvent.KEYCODE_DPAD_DOWN); await { tagged("vod-play-pause")?.hasFocus() == true }
+        key(KeyEvent.KEYCODE_DPAD_DOWN); await { tagged("player-play-pause")?.hasFocus() == true }
         // New row order: play -> rewind -> forward -> subtitles -> audio -> options, clamped at the ends.
-        key(KeyEvent.KEYCODE_DPAD_LEFT); await { tagged("vod-play-pause")?.hasFocus() == true }
-        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("vod-rewind")?.hasFocus() == true }
-        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("vod-forward")?.hasFocus() == true }
-        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("vod-subtitles")?.hasFocus() == true }
+        key(KeyEvent.KEYCODE_DPAD_LEFT); await { tagged("player-play-pause")?.hasFocus() == true }
+        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("player-rewind")?.hasFocus() == true }
+        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("player-forward")?.hasFocus() == true }
+        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("player-subtitles")?.hasFocus() == true }
         key(KeyEvent.KEYCODE_DPAD_CENTER)
         choose("Off"); await { ui { a.hasWindowFocus() } }
-        await { tagged("vod-subtitles")?.hasFocus() == true }
+        await { tagged("player-subtitles")?.hasFocus() == true }
         val before = ui { a.activePlayer!!.currentPosition }
         val player = ui { a.activePlayer }
-        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("vod-audio")?.hasFocus() == true }
-        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("vod-options")?.hasFocus() == true }
-        assertEquals("Picture controls", ui { tagged("vod-options")?.contentDescription?.toString() })
+        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("player-audio")?.hasFocus() == true }
+        key(KeyEvent.KEYCODE_DPAD_RIGHT); await { tagged("player-options")?.hasFocus() == true }
+        assertEquals("Picture controls", ui { tagged("player-options")?.contentDescription?.toString() })
         key(KeyEvent.KEYCODE_DPAD_CENTER)
         assertTrue(device.wait(Until.hasObject(pictureDialogSelector()), 10000) == true)
         assertTrue(device.wait(Until.hasObject(By.desc("Brightness")), 10000) == true)
@@ -294,21 +294,21 @@ class VodControlsTest : NativeTestBase() {
         screenshot("ios-vod-settings-exoplayer")
         key(KeyEvent.KEYCODE_BACK)
         await { device.findObject(pictureDialogSelector()) == null && ui { a.hasWindowFocus() } }
-        await { tagged("vod-options")?.hasFocus() == true }
+        await { tagged("player-options")?.hasFocus() == true }
         assertSame(player, ui { a.activePlayer })
         assertFalse(ui { a.activePlayer!!.playWhenReady })
         assertTrue(kotlin.math.abs(ui { a.activePlayer!!.currentPosition } - before) < 1500)
         assertEquals(1.25f, ui { a.activePlayer!!.playbackParameters.speed })
         assertEquals(1.25f, ui { a.model.preferences.speed }); assertEquals("Zoom", ui { a.model.preferences.videoFit })
-        assertTrue(tagged("vod-controls")?.isShown == true)
+        assertTrue(tagged("player-controls")?.isShown == true)
     }
     @Test fun endedMovieShowsReplayAndRestartsActualPlayback() {
         start()
         await { ui { a.activePlayer!!.duration > 50000 } }
         ui { a.activePlayer!!.seekTo((a.activePlayer!!.duration - 750).coerceAtLeast(0)) }
         await(25000) { ui { a.activePlayer!!.playbackState == Player.STATE_ENDED } }
-        await { tagged("vod-controls")?.isShown == true && tagged("vod-play-pause")?.contentDescription == "Replay" }
-        ui { a.window.decorView.findTag("vod-play-pause")!!.requestFocus() }
+        await { tagged("player-controls")?.isShown == true && tagged("player-play-pause")?.contentDescription == "Replay" }
+        ui { a.window.decorView.findTag("player-play-pause")!!.requestFocus() }
         key(KeyEvent.KEYCODE_DPAD_CENTER)
         await(20000) { info().optBoolean("playing") && ui { a.activePlayer!!.currentPosition < 8000 } }
         assertTrue("Replay did not preserve play intent in ExoPlayer", ui { a.activePlayer!!.playWhenReady })
@@ -319,16 +319,16 @@ class VodControlsTest : NativeTestBase() {
         await { !info().optBoolean("playing") && ui { !a.activePlayer!!.playWhenReady } }
         await { info().optString("audioTrack").isNotBlank() }
         val originalAudio = info().optString("audioTrack")
-        tracksMenu("vod-audio")
+        tracksMenu("player-audio")
         val frenchLabel = chooseMatching(".*\\b(?:French|fra|fr|fre)\\b.*")
         await(15000) {
             val actual = info().optString("audioTrack")
             actual.lowercase().substringBefore('-') in setOf("fr", "fra", "fre")
         }
         await { ui { a.hasWindowFocus() } }
-        tracksMenu("vod-subtitles"); choose("Off")
+        tracksMenu("player-subtitles"); choose("Off")
         await { info().optString("subtitleText").isBlank() && ui { a.hasWindowFocus() } }
-        tracksMenu("vod-subtitles")
+        tracksMenu("player-subtitles")
         val englishLabel = chooseMatching(".*\\b(?:English|eng|en)\\b.*")
         await { ui { a.hasWindowFocus() } }
         ui { a.activePlayer!!.seekTo(1500); a.activePlayer!!.play() }
@@ -341,13 +341,13 @@ class VodControlsTest : NativeTestBase() {
             .put("engine", "ExoPlayer").put("audioBefore", originalAudio).put("audioAfter", observed.optString("audioTrack"))
             .put("audioChoice", frenchLabel).put("subtitleChoice", englishLabel)
             .put("subtitleAfter", observed.optString("subtitleText")).put("offVerifiedEmpty", true).toString(2))
-        await { tagged("vod-panel")?.isShown == true }
+        await { tagged("player-panel")?.isShown == true }
         SystemClock.sleep(300)
-        screenshot("ios-vod-subtitles-controls-exoplayer")
-        key(KeyEvent.KEYCODE_BACK); await { tagged("vod-controls")?.isShown == false }
+        screenshot("ios-player-subtitles-controls-exoplayer")
+        key(KeyEvent.KEYCODE_BACK); await { tagged("player-controls")?.isShown == false }
         assertTrue(ui { a.model.route is Route.Player })
         SystemClock.sleep(300)
-        screenshot("ios-vod-subtitles-exoplayer")
+        screenshot("ios-player-subtitles-exoplayer")
     }
     @Test fun directRequestHeadersKeepCommasAndTrailingBackslashes() {
         val headers=mapOf("X-Fixture-Comma" to "alpha,beta","X-Fixture-Slash" to "ends\\","X-Fixture-Final" to "last")
@@ -362,7 +362,7 @@ class VodControlsTest : NativeTestBase() {
         ui { a.activePlayer!!.seekTo(7000); a.activePlayer!!.pause() }
         await { ui { a.activePlayer?.playWhenReady == false && a.activePlayer?.playbackState == Player.STATE_READY } && info().optLong("positionMs") in 6500..8500 }
         val before = ui { a.activePlayer!!.currentPosition }
-        ui { a.window.decorView.findTag("vod-options")!!.requestFocus() }
+        ui { a.window.decorView.findTag("player-options")!!.requestFocus() }
         key(KeyEvent.KEYCODE_DPAD_CENTER)
         val dialog = pictureDialogSelector()
         assertTrue(device.wait(Until.hasObject(dialog), 10000) == true)
@@ -389,7 +389,7 @@ class VodControlsTest : NativeTestBase() {
         screenshot("picture-reset-exoplayer")
         key(KeyEvent.KEYCODE_BACK)
         await { device.findObject(dialog) == null && ui { a.hasWindowFocus() } }
-        await { tagged("vod-options")?.hasFocus() == true }
+        await { tagged("player-options")?.hasFocus() == true }
         assertTrue(pausedAtSamePosition())
     }
     @Test fun failedPictureChangesRestoreTheActualPictureValues() {
@@ -416,7 +416,7 @@ class VodControlsTest : NativeTestBase() {
             screenshot("picture-unsupported-rollback")
             key(KeyEvent.KEYCODE_BACK)
             await { ui { !dialog.isShowing && a.hasWindowFocus() } }
-            await { tagged("vod-play-pause")?.hasFocus() == true }
+            await { tagged("player-play-pause")?.hasFocus() == true }
         } finally { ui { dialog.dismiss() } }
     }
     @Test fun rapidPictureStepsDuringFirstActivationApplyTheLatestValueWithoutMovingPausedVideo() {
@@ -424,7 +424,7 @@ class VodControlsTest : NativeTestBase() {
         ui { a.activePlayer!!.seekTo(7000); a.activePlayer!!.pause() }
         await { ui { a.activePlayer?.playWhenReady == false && a.activePlayer?.playbackState == Player.STATE_READY } && info().optLong("positionMs") in 6500..8500 }
         val before = ui { a.activePlayer!!.currentPosition }
-        ui { a.window.decorView.findTag("vod-options")!!.requestFocus() }
+        ui { a.window.decorView.findTag("player-options")!!.requestFocus() }
         key(KeyEvent.KEYCODE_DPAD_CENTER)
         val dialog = pictureDialogSelector()
         assertTrue(device.wait(Until.hasObject(dialog), 10000) == true)
@@ -441,10 +441,10 @@ class VodControlsTest : NativeTestBase() {
         screenshot("picture-rapid-activation-exoplayer")
         key(KeyEvent.KEYCODE_BACK)
         await { device.findObject(dialog) == null && ui { a.hasWindowFocus() } }
-        await { tagged("vod-options")?.hasFocus() == true }
+        await { tagged("player-options")?.hasFocus() == true }
         assertFalse(ui { a.activePlayer!!.playWhenReady })
         key(KeyEvent.KEYCODE_BACK)
-        await { tagged("vod-controls")?.isShown == false }
+        await { tagged("player-controls")?.isShown == false }
         assertStableVisiblePausedFrame(before)
         screenshot("picture-rapid-video-exoplayer")
     }
@@ -463,7 +463,7 @@ class VodControlsTest : NativeTestBase() {
             val current = a.activePlayer
             current != null && current !== original && current.playbackState == Player.STATE_READY && !current.playWhenReady
         } }
-        await { tagged("vod-controls")?.isShown == true && ui { a.hasWindowFocus() } }
+        await { tagged("player-controls")?.isShown == true && ui { a.hasWindowFocus() } }
         SystemClock.sleep(500)
         assertFalse("Background return resumed a paused ExoPlayer movie", ui { a.activePlayer!!.playWhenReady })
         val after = ui { a.activePlayer!!.currentPosition }
