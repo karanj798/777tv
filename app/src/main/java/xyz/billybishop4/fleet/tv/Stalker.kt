@@ -110,12 +110,18 @@ private fun isPortalPhrase(body: String, phrase: String): Boolean =
     body.removeSuffix(".").equals(phrase, ignoreCase = true)
 
 /**
- * Classifies a normalized portal body that may not be JSON. Only
- * whole-body matches classify: the auth-failure / denial phrases (bare,
- * or wrapped as a JSON string), an empty body, or an HTML page. Anything
- * else is OTHER and keeps the generic handling — a substring search
- * could mistake an arbitrary page that merely contains a phrase for a
- * token signal and loop re-authentications.
+ * Classifies a normalized portal body that may not be JSON. Whole-body
+ * matches classify first: the auth-failure / denial phrases (bare, or
+ * wrapped as a JSON string), an empty body, or an HTML page. Bodies
+ * that match none of those are then checked for the phrases as
+ * substrings (case-insensitive): every recurrence of the dead-token
+ * trap on a real portal was a near-variant of the same two texts — a
+ * warning prefix, trailing junk — that the anchored match let fall
+ * through with the dead token still cached. The HTML check stays
+ * before the substring checks, so a web page that merely contains the
+ * words still classifies as a web page. The residual risk is bounded:
+ * a non-HTML junk body containing a phrase triggers at most the one
+ * re-authentication the session layer already allows per operation.
  */
 private fun classifyBareBody(normalized: String): BareBody {
     if (normalized.isEmpty()) return BareBody.EMPTY
@@ -124,7 +130,34 @@ private fun classifyBareBody(normalized: String): BareBody {
     if (isPortalPhrase(unquoted, "authorization failed")) return BareBody.AUTH_FAILED
     if (isPortalPhrase(unquoted, "access denied")) return BareBody.ACCESS_DENIED
     if (normalized.startsWith("<")) return BareBody.HTML
+    if (normalized.contains("authorization failed", ignoreCase = true)) return BareBody.AUTH_FAILED
+    if (normalized.contains("access denied", ignoreCase = true)) return BareBody.ACCESS_DENIED
     return BareBody.OTHER
+}
+
+/** Maximum characters of an unexpected portal reply quoted in its error message. */
+private const val REPLY_SNIPPET_CHARS = 120
+
+/**
+ * A short, sanitized quote of an unexpected portal reply for the
+ * invalid-response error, so the next unrecognized shape self-reports
+ * instead of needing another blind classification round. Control and
+ * non-printable characters become '·' and whitespace runs collapse to
+ * single spaces. The quote is portal response text; the length cap
+ * bounds it even if a malformed reply echoed request data.
+ */
+private fun replySnippet(normalizedBody: String): String {
+    val cleaned = buildString(normalizedBody.length) {
+        var lastWasSpace = false
+        for (c in normalizedBody) {
+            when {
+                c.isWhitespace() -> { if (!lastWasSpace) append(' '); lastWasSpace = true }
+                c.code < 0x20 || c.code in 0x7F..0x9F -> { append('·'); lastWasSpace = false }
+                else -> { append(c); lastWasSpace = false }
+            }
+        }
+    }.trim().take(REPLY_SNIPPET_CHARS).dropLastWhile { it.isHighSurrogate() }
+    return if (cleaned.isEmpty()) "" else " Reply begins: \"$cleaned\""
 }
 
 /**
@@ -284,10 +317,13 @@ class StalkerClient(
             // re-authentication cannot fix, so it surfaces as a message
             // instead. The comparison is tolerant of the byte shape
             // (case, trailing period, JSON-string quoting, BOM
-            // placement) but stays anchored to the whole body: the
-            // byte-exact match shipped 2026-11-28 let near-variants fall
-            // through to the generic invalid-response message with the
-            // dead token still cached.
+            // placement): the byte-exact match shipped 2026-11-28 let
+            // near-variants fall through to the generic invalid-response
+            // message with the dead token still cached, so
+            // classifyBareBody matches the phrases anchored to the
+            // whole body first and then as substrings (after its HTML
+            // check) for the prefixed/suffixed shapes, and the generic
+            // message now quotes the reply.
             if (action != "handshake") {
                 when (classifyBareBody(body)) {
                     BareBody.AUTH_FAILED -> throw ExpiredPortal()
@@ -299,19 +335,23 @@ class StalkerClient(
             }
             val json = try { JSONObject(body) } catch (_: JSONException) {
                 if (action == "handshake") throw WrongEndpoint()
-                throw UserMessage("The portal returned an invalid response. Check the portal address.")
+                throw UserMessage("The portal returned an invalid response. Check the portal address." + replySnippet(body))
             }
             if (!json.has("js")) {
                 if (action == "handshake") throw WrongEndpoint()
-                throw UserMessage("The portal returned an invalid response.")
+                throw UserMessage("The portal returned an invalid response." + replySnippet(body))
             }
             val result = json.opt("js")
             if (result == null || result == JSONObject.NULL || result == false) throw ExpiredPortal()
             if (result is String) {
                 // The envelope form of the same bare-text signals, with
-                // the same tolerant comparison.
-                if (isPortalPhrase(normalizePortalBody(result), "authorization failed")) throw ExpiredPortal()
-                if (isPortalPhrase(normalizePortalBody(result), "access denied")) throw PortalDeniedException()
+                // the same tolerant comparison — anchored first, then
+                // the substring form, as in classifyBareBody.
+                val text = normalizePortalBody(result)
+                if (isPortalPhrase(text, "authorization failed")) throw ExpiredPortal()
+                if (isPortalPhrase(text, "access denied")) throw PortalDeniedException()
+                if (text.contains("authorization failed", ignoreCase = true)) throw ExpiredPortal()
+                if (text.contains("access denied", ignoreCase = true)) throw PortalDeniedException()
             }
             return result
         }
