@@ -364,6 +364,42 @@ class StalkerAccountFailoverTest {
         assertNull(repo.consumeAccountSwitch())
     }
 
+    @Test fun `liveWatch with refresh credits the serving account exactly once despite its live catalog fetch`() = runBlocking {
+        val portal = FakePortal()
+        val store = FailoverMemoryStore()
+        val a = account("a", macA)
+        val dir = Files.createTempDirectory("failover-refresh-test").toFile()
+        try {
+            // Empty disk cache: the refresh path must fetch the catalog
+            // live AND create_link, yet credit only the watch itself.
+            val repo = repository(portal, store, listOf(a), StalkerCatalogFileCache(dir))
+            val channel = Channel("10", "Chan", "", command = "http://cdn.example/10.mpg")
+
+            val watch = repo.liveWatch(a, channel, refresh = true)
+            assertEquals("a", watch.provider?.id)
+            assertEquals("http://cdn.example/10.mpg", watch.stream.url)
+            assertEquals(1, portal.handshakes(macA))
+            assertEquals(1, portal.createLinks(macA))
+            assertEquals(1L, store.usageMap["a"]?.count)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun `a vodCategories in-memory cache hit does not credit the account again`() = runBlocking {
+        val portal = FakePortal()
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        val repo = repository(portal, store, listOf(a, b))
+
+        assertEquals(listOf("7"), repo.vodCategories(a).map { it.id })
+        assertEquals(1L, store.usageMap["a"]?.count)
+        // The second call is served from the in-memory cache: nothing
+        // was established, so the count must not move.
+        assertEquals(listOf("7"), repo.vodCategories(a).map { it.id })
+        assertEquals(1L, store.usageMap["a"]?.count)
+        assertEquals(1, portal.handshakes(macA))
+        assertEquals(0, portal.attempts(macB))
+    }
+
     @Test fun `probe is not wrapped and never attempts a sibling or counts usage`() = runBlocking {
         val portal = FakePortal()
         portal.modes[macA] = Mode.DENIED

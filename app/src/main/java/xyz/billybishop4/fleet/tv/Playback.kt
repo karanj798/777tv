@@ -88,7 +88,7 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
                 val w=if(original.live&&original.provider!=null&&original.channel!=null)m.repository.liveWatch(original.provider,original.channel,refresh) else original
                 // A failover at playback start is visible, never silent:
                 // the accepted Watch names the account that serves it.
-                w.provider?.let { serving -> if (serving.id != original.provider?.id) m.noteAccountSwitch(serving) }
+                w.provider?.let { serving -> if (serving.id != original.provider?.id) { m.noteAccountSwitch(serving); m.repository.consumeAccountSwitch() } }
                 ensureActive();if(running&&!closed)attach(w)
             } catch(e:CancellationException){throw e}
             catch(e:Exception){if(running){transitioning=false;if(original.live&&retries<m.preferences.liveRetries){retries++;connect(true)}else fail((e as? UserMessage)?.message?:"Couldn't connect to this channel. Check the provider or try again.")}}

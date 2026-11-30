@@ -159,6 +159,19 @@ class StalkerAccountsTest {
         assertEquals("b", store.active["http://portal.example:80"])
     }
 
+    @Test fun `a failure exactly at the cooldown boundary is no longer cooling`() {
+        val store = AccountsMemoryStore()
+        val now = 100 * hourMs
+        val a = provider("a", "http://portal.example/c/")
+        val b = provider("b", "http://portal.example/c/")
+        // a failed exactly COOLDOWN_MS ago: the boundary itself is eligible.
+        store.usageMap = mapOf("a" to AccountUsage(0, 0, now - StalkerAccounts.COOLDOWN_MS), "b" to AccountUsage(10, 500))
+        val accounts = accounts(store, now = { now })
+        assertEquals(listOf("a", "b"), accounts.selectionOrder(listOf(a, b)).map { it.id })
+        accounts.rotateForColdStart(listOf(a, b))
+        assertEquals("a", store.active["http://portal.example:80"])
+    }
+
     @Test fun `a failure thirteen hours old is eligible again`() {
         val store = AccountsMemoryStore()
         val now = 100 * hourMs
@@ -238,6 +251,24 @@ class StalkerAccountsTest {
         val b = provider("b", "http://other.example/c/", mac = "00:1A:79:00:00:02")
         val editedB = b.copy(url = a.url, mac = a.mac)
         assertEquals("a", duplicateAccount(listOf(a, b), editedB)?.id)
+    }
+
+    @Test fun `a non-stalker candidate never duplicates a stalker profile`() {
+        val existing = provider("a", "http://portal.example/c/", mac = "00:1A:79:00:00:01")
+        val candidate = provider("b", "http://portal.example/c/", mac = "00:1A:79:00:00:01").copy(kind = "xtream")
+        assertNull(duplicateAccount(listOf(existing), candidate))
+    }
+
+    @Test fun `a candidate whose url has no host never duplicates`() {
+        val existing = provider("a", "http://portal.example/c/", mac = "00:1A:79:00:00:01")
+        val candidate = provider("b", "portal", mac = "00:1A:79:00:00:01")
+        assertNull(duplicateAccount(listOf(existing), candidate))
+    }
+
+    @Test fun `a candidate with an empty mac never duplicates`() {
+        val existing = provider("a", "http://portal.example/c/", mac = "00:1A:79:00:00:01")
+        val candidate = provider("b", "http://portal.example/c/", mac = "")
+        assertNull(duplicateAccount(listOf(existing), candidate))
     }
 
     @Test fun `same host different mac and same mac different host both pass`() {

@@ -117,16 +117,10 @@ class StalkerAccounts(
         return dedupeByMac(universe.filter { it.kind == "stalker" && portalHostKey(it.url) == key })
     }
 
-    /** [group] in LFU order: least-used first, least-recently-used first on ties, stored order preserved beyond that. */
-    fun lfuOrder(group: List<Provider>): List<Provider> {
-        val usage = store.usage()
-        return group.sortedWith(compareBy({ usage[it.id]?.count ?: 0L }, { usage[it.id]?.lastUsedMs ?: 0L }))
-    }
-
-    /** True while [provider]'s last authorization failure is less than [COOLDOWN_MS] old. */
+    /** True while [provider]'s last authorization failure is less than [COOLDOWN_MS] old. A failure stamped in the future (clock rollback or corrupt prefs) is not a valid stamp and never cools: the stamp must lie in 1..now. */
     private fun isCooling(usage: Map<String, AccountUsage>, provider: Provider, now: Long): Boolean {
         val failed = usage[provider.id]?.lastFailureMs ?: 0L
-        return failed > 0 && now - failed < COOLDOWN_MS
+        return failed in 1..now && now - failed < COOLDOWN_MS
     }
 
     /** [group] in selection order: non-cooling siblings in LFU order first, then cooling siblings in LFU order. */
