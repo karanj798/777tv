@@ -80,4 +80,5 @@ fix/player-icons-invisible work, adopted from its branch:
 Pure-JVM suites vs the 46-failure environmental baseline; manual APK
 pipeline (classes3.dex swap, persistent keystore), `verify-apk.sh`
 must print APK GATE: PASS; the v0.14.1-dev3 release asset is replaced
-and its notes appended. Scrub invariant: `git grep -i gdrive` = 0.
+and its notes appended. Scrub invariant: a case-insensitive grep for
+the private stream add-on's former name over tracked files = 0.
