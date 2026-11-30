@@ -286,6 +286,9 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
                 val result = m.repository.vodCategories(provider)
                 ensureActive(); if (closed || g != generation) return@launch
                 providerCategories = result
+                // First load for this provider after the group migration:
+                // translate its legacy id-keyed hidden set into the group store.
+                m.migrateLegacyVodHidden(provider, result)
                 if (result.isEmpty()) showEmpty("No VOD on this provider", "This portal does not offer a movie library.")
                 else {
                     options.visibility = View.VISIBLE
@@ -299,21 +302,21 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
     }
     private fun openCategoryVisibility() {
         if (providerCategories.isEmpty() || categoryDialog != null) return
-        val hidden = m.hiddenVodCategories[provider.id].orEmpty()
+        val hidden = m.hiddenVodCategories[providerGroupKey(provider)].orEmpty()
         categoryDialog = a.showCategoryVisibility(
             providerCategories.map { it.title },
-            BooleanArray(providerCategories.size) { providerCategories[it].id !in hidden },
-            setVisible = { index, visible -> m.setVodCategoryVisible(provider.id, providerCategories[index].id, visible) },
-            showAll = { m.showAllVodCategories(provider.id) },
+            BooleanArray(providerCategories.size) { normalizeCategoryTitle(providerCategories[it].title) !in hidden },
+            setVisible = { index, visible -> m.setVodCategoryVisible(provider, providerCategories[index].title, visible) },
+            showAll = { m.showAllVodCategories(provider) },
             onDismiss = {
                 categoryDialog = null
-                if (!closed && m.hiddenVodCategories[provider.id].orEmpty() != hidden) applyCategoryVisibility()
+                if (!closed && m.hiddenVodCategories[providerGroupKey(provider)].orEmpty() != hidden) applyCategoryVisibility()
             },
         )
     }
     private fun applyCategoryVisibility() {
-        val hidden = m.hiddenVodCategories[provider.id].orEmpty()
-        val visible = providerCategories.filterNot { it.id in hidden }
+        val hidden = m.hiddenVodCategories[providerGroupKey(provider)].orEmpty()
+        val visible = providerCategories.filterNot { normalizeCategoryTitle(it.title) in hidden }
         val favorites = VodCategory(FAVORITES_CATEGORY_ID, "Favorites")
         val categories = listOf(favorites) + visible
         categoryAdapter.submitList(categories)
@@ -515,9 +518,9 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         if (total >= 0 && movies.size >= total) return
         loadPage(page + 1, generation)
     }
-    /** True when [movie] is in this provider's local favorites store. */
+    /** True when [movie] is in this provider group's local favorites store. */
     private fun isFavorite(movie: VodMovie): Boolean =
-        m.vodFavorites.any { it.providerId == provider.id && it.movie.id == movie.id }
+        m.vodFavorites.any { it.providerId == providerGroupKey(provider) && it.movie.id == movie.id }
 
     /** Top-level rows for the current movies, each carrying its favorite flag so a toggle rebinds the changed row's marker. */
     private fun titleRows(): List<VodRow> = movies.map { VodRow.TitleRow(it, isFavorite(it)) }
@@ -528,7 +531,7 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
      * the snapshots by name, Live-style.
      */
     private fun favoritesPage(): VodPage {
-        var list = vodFavoritesFor(m.vodFavorites, provider.id)
+        var list = vodFavoritesFor(m.vodFavorites, providerGroupKey(provider))
         if (searchQuery.isNotBlank()) list = list.filter { it.name.contains(searchQuery, ignoreCase = true) }
         return VodPage(list, list.size, list.size)
     }

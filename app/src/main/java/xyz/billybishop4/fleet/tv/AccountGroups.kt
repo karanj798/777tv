@@ -4,27 +4,30 @@ import java.net.URI
 import java.util.Locale
 
 /**
- * The group key for a portal profile URL: the lowercase scheme plus
- * the lowercase host plus the effective port (the explicit port, else
- * 443 for https / 80 for http), parsed from the stored URL. Two entries
- * for the same server group together even if one was typed as a bare
- * domain and the other as a fuller path; an http and an https entry
- * for the same host are different keys, even on the same explicit
- * port. Null when the URL does not parse to a host (with a determinable
- * port): such a profile is always a singleton group.
+ * The group key for a portal profile URL: the hostname exactly as
+ * entered, lowercased — what Karan calls the account's "domain".
+ * Scheme, port and path are all ignored, so an http entry on :8080
+ * and an https entry for the same hostname are one group; subdomains
+ * are NEVER aggregated (`z.example` and `tv.example` are different
+ * groups, and neither groups with `example`). An IP-literal host keys
+ * by the IP string itself. A trailing-dot FQDN (`z.example.`) is the
+ * same host in DNS and collapses onto the undotted key. Null when
+ * the URL does not parse to a host: such a profile is always a
+ * singleton group.
  */
-fun portalHostKey(url: String): String? {
+fun portalGroupKey(url: String): String? {
     val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
-    val host = uri.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return null
-    val scheme = uri.scheme?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return null
-    val port = when {
-        uri.port >= 0 -> uri.port
-        scheme == "https" -> 443
-        scheme == "http" -> 80
-        else -> return null
-    }
-    return "$scheme://$host:$port"
+    return uri.host?.lowercase(Locale.ROOT)?.trimEnd('.')?.takeIf { it.isNotBlank() }
 }
+
+/**
+ * The scope key under which a profile's group-shared data lives
+ * (category visibility, local favorites): its hostname group key, or
+ * a per-profile singleton scope for a URL with no parseable host, so
+ * such a profile keeps exactly its own data.
+ */
+fun providerGroupKey(provider: Provider): String =
+    portalGroupKey(provider.url) ?: "provider:${provider.id}"
 
 /** Persisted per-profile usage: how many Repository operations the account has served, when it last served one, and when it last failed authorization (0 = not cooling down). */
 data class AccountUsage(val count: Long = 0, val lastUsedMs: Long = 0, val lastFailureMs: Long = 0)
@@ -35,19 +38,20 @@ internal fun normalizedMac(mac: String): String =
 
 /**
  * The existing profile that duplicates [candidate]: another stalker
- * profile (different id) with the same host group key AND the same
- * normalized MAC. Null when the candidate is not a stalker profile,
- * its URL yields no host key, its MAC normalizes to empty, or no
- * other profile matches — same host with a different MAC and same
- * MAC on a different host are both legitimate, distinct accounts.
+ * profile (different id) with the same hostname group key AND the
+ * same normalized MAC — scheme and port do not distinguish accounts.
+ * Null when the candidate is not a stalker profile, its URL yields
+ * no group key, its MAC normalizes to empty, or no other profile
+ * matches — same hostname with a different MAC and same MAC on a
+ * different hostname are both legitimate, distinct accounts.
  */
 internal fun duplicateAccount(providers: List<Provider>, candidate: Provider): Provider? {
     if (candidate.kind != "stalker") return null
-    val key = portalHostKey(candidate.url) ?: return null
+    val key = portalGroupKey(candidate.url) ?: return null
     val mac = normalizedMac(candidate.mac)
     if (mac.isEmpty()) return null
     return providers.firstOrNull {
-        it.id != candidate.id && it.kind == "stalker" && portalHostKey(it.url) == key && normalizedMac(it.mac) == mac
+        it.id != candidate.id && it.kind == "stalker" && portalGroupKey(it.url) == key && normalizedMac(it.mac) == mac
     }
 }
 
@@ -109,7 +113,7 @@ class StalkerAccounts(
     fun groups(providers: List<Provider>): List<List<Provider>> {
         val byKey = linkedMapOf<String, MutableList<Provider>>()
         providers.filter { it.kind == "stalker" }.forEach { p ->
-            val key = portalHostKey(p.url) ?: "singleton:${p.id}"
+            val key = portalGroupKey(p.url) ?: "singleton:${p.id}"
             byKey.getOrPut(key) { mutableListOf() }.add(p)
         }
         return byKey.values.map { dedupeByMac(it) }
@@ -118,9 +122,9 @@ class StalkerAccounts(
     /** The host group [requested] belongs to, computed over [providers] (plus [requested] itself when it is not in the list), MAC-deduped like [groups]. A non-stalker or unparseable profile is a singleton group of itself. */
     fun groupFor(providers: List<Provider>, requested: Provider): List<Provider> {
         if (requested.kind != "stalker") return listOf(requested)
-        val key = portalHostKey(requested.url) ?: return listOf(requested)
+        val key = portalGroupKey(requested.url) ?: return listOf(requested)
         val universe = if (providers.any { it.id == requested.id }) providers else providers + requested
-        return dedupeByMac(universe.filter { it.kind == "stalker" && portalHostKey(it.url) == key })
+        return dedupeByMac(universe.filter { it.kind == "stalker" && portalGroupKey(it.url) == key })
     }
 
     /** True while [provider]'s last authorization failure is less than [COOLDOWN_MS] old. A failure stamped in the future (clock rollback or corrupt prefs) is not a valid stamp and never cools: the stamp must lie in 1..now. */
@@ -149,7 +153,7 @@ class StalkerAccounts(
 
     /** The recorded active provider id for [requested]'s host group, or null when none is recorded (or the profile has no host key). */
     fun recordedActiveId(providers: List<Provider>, requested: Provider): String? {
-        val key = portalHostKey(requested.url) ?: return null
+        val key = portalGroupKey(requested.url) ?: return null
         return store.activeByHost()[key]
     }
 
@@ -187,7 +191,7 @@ class StalkerAccounts(
 
     /** Records [provider] as the active account for its host group (explicit selection or failover success). No-op for a URL with no host key, and no write when it is already the recorded active. */
     fun markActive(provider: Provider) {
-        val key = portalHostKey(provider.url) ?: return
+        val key = portalGroupKey(provider.url) ?: return
         synchronized(lock) {
             val current = store.activeByHost()
             if (current[key] == provider.id) return

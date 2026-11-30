@@ -5,11 +5,11 @@ and figure out the main load.php file path")
 
 ## Problem
 
-Providers hand out a bare portal address (e.g. `http://z.zkat.me/`). The
+Providers hand out a bare portal address (e.g. `http://z.example/`). The
 app derives API endpoints only from the entered path, so a bare domain
 probes `/server/load.php` and `/portal.php` at the root, gets 404s, and
 reports "No Stalker API was found" — even though the portal is healthy
-(verified live: `http://z.zkat.me/` 301-redirects to
+(verified live at the time: the bare address 301-redirects to
 `/stalker_portal/c/`, and the API answers at
 `/stalker_portal/server/load.php`).
 

@@ -85,13 +85,17 @@ internal class ChannelIndex(source:List<Channel>) {
         if(group=="All channels" && needle.isEmpty() && !onlyFavorites && hiddenGroups.isEmpty())return ordered
         val prefix="$providerId/"
         val favoriteIds=if(onlyFavorites)favorites.asSequence().filter{it.startsWith(prefix)}.map{it.removePrefix(prefix)}.toHashSet() else emptySet()
-        return ordered.filter { it.group !in hiddenGroups && (group=="All channels" || it.group==group) &&
+        // Hidden groups are stored as normalized titles (group-shared category
+        // visibility); normalize both sides so a raw title set also matches.
+        val hidden=hiddenGroups.mapTo(HashSet()) { normalizeCategoryTitle(it) }
+        return ordered.filter { normalizeCategoryTitle(it.group) !in hidden && (group=="All channels" || it.group==group) &&
             (needle.isEmpty() || it.searchName.contains(needle)) && (!onlyFavorites || it.identity in favoriteIds) }
     }
 }
 
 open class UserMessage(message: String) : java.io.IOException(message)
-fun favoriteKey(providerId: String, channel: Channel): String = "$providerId/${channel.identity}"
+/** A stored Live favorite: "<scope>/<channel.identity>", where the scope is the profile's hostname group key ([providerGroupKey]) so every account of the group shares the favorite. */
+fun favoriteKey(scope: String, channel: Channel): String = "$scope/${channel.identity}"
 internal fun channelIdentity(channelId: String, name: String, address: String, group: String): String {
     val url = if (address.isEmpty()) null else runCatching { java.net.URI(address) }.getOrNull()
     val id = channelId.takeUnless { isHttp(it) }.orEmpty()

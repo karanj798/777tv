@@ -11,7 +11,7 @@ import org.junit.Test
 /**
  * Local-store VOD favorites (Karan's branch (b), 2026-11-28): the
  * pure core behind Store.vodFavorites — snapshot JSON round-trip,
- * the symmetric toggle, per-provider isolation, malformed-entry
+ * the symmetric toggle, per-scope isolation, malformed-entry
  * skipping — plus a regression pin that this feature adds no
  * favorites parameters to the portal browse call. Fixtures are
  * synthetic; no portal is contacted and nothing here touches the
@@ -54,19 +54,26 @@ class VodFavoritesTest {
         assertEquals(once, thrice)
     }
 
-    @Test fun `favorites are isolated per provider even with identical movie ids`() {
+    @Test fun `favorites are isolated per scope even with identical movie ids`() {
+        // The scope is the profile's hostname group key: two accounts of
+        // one group pass the same scope and share the entry; another
+        // group is a different scope and is fully isolated.
         val shared = movie(id = "9")
-        var list = toggleVodFavorite(emptyList(), "provider-a", shared)
-        list = toggleVodFavorite(list, "provider-b", shared)
-        assertEquals(listOf(shared), vodFavoritesFor(list, "provider-a"))
-        assertEquals(listOf(shared), vodFavoritesFor(list, "provider-b"))
-        assertEquals(emptyList<VodMovie>(), vodFavoritesFor(list, "provider-c"))
+        var list = toggleVodFavorite(emptyList(), "portal.example", shared)
+        assertEquals(listOf(shared), vodFavoritesFor(list, "portal.example"))
+        assertEquals(emptyList<VodMovie>(), vodFavoritesFor(list, "other.example"))
 
-        // Toggling under A removes only A's entry; B's snapshot of the
-        // same movie id is untouched.
-        list = toggleVodFavorite(list, "provider-a", shared)
-        assertEquals(emptyList<VodMovie>(), vodFavoritesFor(list, "provider-a"))
-        assertEquals(listOf(shared), vodFavoritesFor(list, "provider-b"))
+        // Toggling under the shared scope removes the group's only
+        // entry — a sibling account's view of the same scope.
+        list = toggleVodFavorite(list, "portal.example", shared)
+        assertEquals(emptyList<VodMovie>(), vodFavoritesFor(list, "portal.example"))
+
+        // A different scope's snapshot of the same movie id is untouched.
+        list = toggleVodFavorite(list, "other.example", shared)
+        list = toggleVodFavorite(list, "portal.example", shared)
+        list = toggleVodFavorite(list, "portal.example", shared)
+        assertEquals(emptyList<VodMovie>(), vodFavoritesFor(list, "portal.example"))
+        assertEquals(listOf(shared), vodFavoritesFor(list, "other.example"))
     }
 
     @Test fun `malformed entries are skipped without failing the valid ones`() {
