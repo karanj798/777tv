@@ -7,11 +7,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The player icon rasterization contract (Karan's "pixelated af"
- * report, 2026-11-29): player icons must be rasterized at the exact
- * pixel size they are displayed at, with anti-aliased paints — the
- * model NuvioTV's Compose player uses (vector paths drawn at the
- * laid-out size; its SVG painters rasterize at targetSize in px).
+ * The player icon drawing contract (Karan's "pixelated af" report,
+ * 2026-11-29): player icon paths must be drawn at the exact bounds
+ * they are displayed at, with anti-aliased paints — the model
+ * NuvioTV's Compose player uses (vector paths drawn at the laid-out
+ * size; its bitmap-route SVG painters rasterize at targetSize in px).
  *
  * The pure-JVM harness cannot rasterize, so these are source-level
  * pins on the load-bearing facts, in the style of IconsTest's
@@ -61,6 +61,11 @@ class IconRasterizationTest {
         assertTrue("row button layout size", controls.contains("a.dp(48), a.dp(48)"))
         assertTrue("play button uniform inset", controls.contains("val inset = a.dp(16)"))
         assertTrue("row button uniform inset", controls.contains("val inset = a.dp(9)"))
+        // The inset VALUES alone don't keep the rect square — the
+        // padding must also be APPLIED uniformly on both hosts.
+        assertEquals(
+            "both hosts must apply the inset uniformly",
+            2, controls.split("setPadding(inset, inset, inset, inset)").size - 1)
     }
 
     @Test fun `icon paints are anti-aliased`() {
