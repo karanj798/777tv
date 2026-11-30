@@ -229,4 +229,30 @@ headers; Edit/Delete/Test connection behave as before.
 
 ## Outcome
 
-(filled at ship time)
+SHIPPED 2026-11-30. Implementation 3b23187 on
+`feature/manage-profiles-grouped-by-host`, merged to main @5885f92,
+pushed. Reviews: @code-reviewer APPROVE (no blockers; its one
+minor note referenced a stale comment that grep shows does not
+exist in the tree — zero `ProfileRow` occurrences remain, nothing
+to sweep), @security-reviewer PASS (hostname header is a strict
+subset of what the edit form already shows; last-octet ceiling
+verified at the single subtitle sink; contentDescriptions clean;
+fixtures synthetic).
+
+As built: `assembleProfileList` in `ProfileGroups.kt` (pure) +
+`ProfilesScreen` adapter over `ProfileListRow` with non-focusable
+19sp header rows; active ids read from `m.store.activeByHost()`
+only when `preferences.accountFailover` is on; subtitle parts
+"Active account" / "Setup required" / "MAC ends in XX";
+`focusTarget()` safe-cast child scan (the pre-existing hard cast
+would have thrown on header views); `restoreFocus` searches rows
+for the account entry. No FleetModel accessor was needed —
+`FleetModel.store` is public. Tests: ProfileGroupsTest 13/13;
+full pure-JVM suite 332 run / 46 failures, set-identical to the
+environmental baseline. APK: classes3.dex defined-class diff vs
+the previous build is exactly this change (+ProfileGroups classes
+and adapter synthetics, −ProfileRow and one renumbered synthetic);
+APK GATE: PASS; dev3 asset replaced and size-verified
+(6,485,696 bytes, SHA-256 df533a2f…). Karan's TV check remains
+the behavioral gate (grouped headers, Active labels, D-pad
+traversal skipping headers).
