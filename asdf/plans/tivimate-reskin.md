@@ -181,4 +181,47 @@ Watching exclusion, themes v1 preference + live flip.
 
 ## Outcome
 
-(filled in after merge)
+SHIPPED 2026-11-29 (merged to main @fce38c1, pushed to
+karanj798/777tv). Commits: plan @9ac438a, implementation
+@55b9b64, review fixes @98dcc9c, merge @fce38c1.
+
+- §1 Shape tokens: AppTheme gained 13 geometry/type tokens;
+  Default pins today's exact geometry/sizes (ThemeTest), TiviMate
+  carries the board spec (capsule focus 999, rows 14dp/8dp gaps,
+  cards 16, panels 18, type 28/19/19sp, poster ring 4 + scale
+  1.06 + bold-white title emphasis). Routed through NativeUi
+  helpers and every row/card/dialog surface; framework
+  AlertDialog buttons keep the v1 dark-fill exception, now with
+  the pill radius.
+- §3 One player: VodControls + LiveControls deleted; the single
+  PlayerControls overlay serves both modes. Live seek slot =
+  current-programme progress (pure currentProgram/liveSlot in
+  PlayerOverlay.kt) or a LIVE indicator; Playback refreshes guide
+  data on Live attach and throttled thereafter. Subtitle/audio
+  choosers and the subtitle inset now work on Live too.
+- §5 Icons: the 21 approved icons as runtime-inflated
+  VectorDrawables from embedded vector XML in Icons.kt (the
+  manual pipeline cannot add compiled resources; the XML is
+  aapt2-ready). Wired into the player, Live/VOD favorites, My
+  List, settings chevrons, provider form, search; back/pencil/
+  refresh/live-tv/film/grid/clock are library-only until a
+  surface needs them.
+- Reviews: security PASS (no secrets/scrub regression, XML
+  parsing constant-only, guide data text-only, no new
+  permissions/endpoints). Code review CHANGES REQUESTED, all six
+  findings fixed in @98dcc9c (stale ★ Favorites androidTest
+  labels; Live D-pad chain rebuilt from enabled buttons;
+  #00000000 literal stroke fill + new on-device IconsRenderTest;
+  PictureControls panelRadiusDp; Playback inert-consume fallback
+  restored; digitsPathData refuses glyph-less digits), delta
+  re-review APPROVE.
+- Tests: pure-JVM suite 198 run / 46 failures, byte-identical to
+  the environmental MockWebServer baseline; all new suites pass.
+- APK: ~/workspace/777tv-0.14.1-dev.apk, 6,444,712 bytes,
+  SHA-256 a4cee2dcfccb76e595a6b3f16f14919210bbde527d18223a99953d389c06726d,
+  APK GATE: PASS (11,942 defined classes, persistent signature).
+- Follow-ups: (1) IconsRenderTest has never run on a device (no
+  emulator/adb/KVM on the build VM) — run it alongside Karan's TV
+  check of this build; (2) Karan's TV check remains the
+  behavioral gate for the reskin, the unified player, and the
+  Live seek slot.
