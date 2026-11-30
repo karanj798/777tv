@@ -1,15 +1,14 @@
 package xyz.billybishop4.fleet.tv
 
 /**
- * Role-based tokens for the selectable app skins: colors plus the
- * geometry/type scale of the reskin. Views resolve both through
- * these roles (via the NativeUi getters and helpers), so a skin is
- * only a different set of values — never different code paths. The
- * Default skin pins the exact colors AND geometry the app shipped
- * with; TiviMate follows the approved target board
- * (777tv-tivimate-target-skin): near-black navy, capsule white
- * focus pill with dark text and breathing room, separated rounded
- * rows, #2F80ED accent, stepped-up type.
+ * Role-based design tokens for the app's single shipped look:
+ * colors plus geometry/type scale. Views resolve both through
+ * these roles (via the NativeUi getters and helpers), never through
+ * hard-coded values at call sites. Every value here pins the exact
+ * colors AND geometry the app shipped with before the selectable-
+ * skins experiment; that experiment was removed at the owner's
+ * request (2026-11-29), and ThemeTest pins these values so the look
+ * cannot drift accidentally.
  */
 internal data class AppTheme(
     val background: Int,
@@ -29,9 +28,9 @@ internal data class AppTheme(
     val prominentText: Int,
     val seekProgress: Int,
     val focusRing: Int,
-    // Shape/type tokens (reskin). Default = today's exact values at
-    // the consuming sites, pinned by ThemeTest.
-    /** Corner radius of the focused/pressed fill (buttons, rows, channel rows). 999 = capsule. */
+    // Shape/type tokens. Values are the shipped geometry at the
+    // consuming sites, pinned by ThemeTest.
+    /** Corner radius of the focused/pressed fill (buttons, rows, channel rows). */
     val focusRadiusDp: Int,
     /** Corner radius of resting/selected fills and field inputs. */
     val rowRadiusDp: Int,
@@ -39,7 +38,7 @@ internal data class AppTheme(
     val cardRadiusDp: Int,
     /** Corner radius of dialog windows and panel surfaces. */
     val panelRadiusDp: Int,
-    /** Corner radius of the player icon buttons' focused fill. 999 = capsule. */
+    /** Corner radius of the player icon buttons' focused fill. */
     val controlRadiusDp: Int,
     /** Bottom gap under channel rows and category/group buttons. */
     val rowGapDp: Int,
@@ -53,10 +52,6 @@ internal data class AppTheme(
     val vodRowTitleSp: Float,
     /** Stroke width of the focused poster ring. */
     val posterRingDp: Int,
-    /** Static scale of the focused poster image (a state, never animated). */
-    val posterFocusScale: Float,
-    /** Focused poster label goes bold white; resting label muted. */
-    val posterFocusEmphasis: Boolean,
 ) {
     companion object {
         val Default = AppTheme(
@@ -88,51 +83,11 @@ internal data class AppTheme(
             rowTitleSp = 14f,
             vodRowTitleSp = 17f,
             posterRingDp = 2,
-            posterFocusScale = 1f,
-            posterFocusEmphasis = false,
-        )
-        val TiviMate = AppTheme(
-            background = 0xFF0B0F14.toInt(),
-            panel = 0xFF1D232D.toInt(),
-            raised = 0xFF252C38.toInt(),
-            selectedFill = 0xFF2A303C.toInt(),
-            muted = 0xFF98A2B3.toInt(),
-            text = 0xFFFFFFFF.toInt(),
-            focusFill = 0xFFFFFFFF.toInt(),
-            focusFillRow = 0xFFFFFFFF.toInt(),
-            channelFocusFill = 0xFFFFFFFF.toInt(),
-            pressedFill = 0xFFD9E0E8.toInt(),
-            focusStroke = 0xFFFFFFFF.toInt(),
-            focusText = 0xFF0B0F14.toInt(),
-            focusMuted = 0xFF4A5560.toInt(),
-            prominentFill = 0xFF2F80ED.toInt(),
-            prominentText = 0xFFFFFFFF.toInt(),
-            seekProgress = 0xFF2F80ED.toInt(),
-            focusRing = 0xFF2F80ED.toInt(),
-            focusRadiusDp = 999,
-            rowRadiusDp = 14,
-            cardRadiusDp = 16,
-            panelRadiusDp = 18,
-            controlRadiusDp = 999,
-            rowGapDp = 8,
-            listGapDp = 8,
-            screenTitleSp = 28f,
-            rowTitleSp = 19f,
-            vodRowTitleSp = 19f,
-            posterRingDp = 4,
-            posterFocusScale = 1.06f,
-            posterFocusEmphasis = true,
         )
     }
 }
 
-/** Resolves a stored theme name; anything unknown falls back to Default. */
-internal fun appThemeFor(name: String): AppTheme = when (name) {
-    "TiviMate" -> AppTheme.TiviMate
-    else -> AppTheme.Default
-}
-
-/** The process-wide active theme, applied by FleetModel whenever preferences are stored or loaded. */
+/** The process-wide design tokens: the single shipped look, constant for the process lifetime. */
 internal object ThemeState {
-    @Volatile var current: AppTheme = AppTheme.Default
+    val current: AppTheme = AppTheme.Default
 }

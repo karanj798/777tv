@@ -112,7 +112,6 @@ internal class SettingsScreen(private val a: MainActivity) : NativeScreen {
                 }
                 choice("Startup screen", listOf("On-Demand", "Live TV", "VOD"), { m.preferences.startSection }) { m.updatePreferences(m.preferences.copy(startSection = it)) }
                 choice("Poster size", listOf(false, true), { m.preferences.largePosters }, { if (it) "Large" else "Standard" }) { m.updatePreferences(m.preferences.copy(largePosters = it)) }
-                choice("Theme", listOf("Default", "TiviMate"), { m.preferences.theme }) { m.updatePreferences(m.preferences.copy(theme = it)) }
                 page.gap(12); heading("Search home")
                 toggle("Show continue watching", { m.preferences.showContinue }) { m.updatePreferences(m.preferences.copy(showContinue = !m.preferences.showContinue)) }
                 toggle("Show recently watched", { m.preferences.showRecent }) { m.updatePreferences(m.preferences.copy(showRecent = !m.preferences.showRecent)) }

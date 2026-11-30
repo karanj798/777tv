@@ -69,21 +69,11 @@ internal class PosterCard(context: Context, private val loader: ArtworkLoader, p
         applyFocusState()
     }
     /**
-     * The poster-focus treatment beyond the ring: under TiviMate the
-     * focused poster is statically enlarged and its label goes bold
-     * white (muted at rest). Default's tokens (scale 1f, emphasis
-     * off) leave the card exactly as it shipped.
+     * Focus hook kept for the ring foreground above: the shipped look
+     * has no poster treatment beyond the focus ring, so there is
+     * nothing further to apply when focus moves.
      */
-    private fun applyFocusState() {
-        val theme = ThemeState.current
-        val focused = isFocused
-        image.scaleX = if (focused) theme.posterFocusScale else 1f
-        image.scaleY = if (focused) theme.posterFocusScale else 1f
-        if (theme.posterFocusEmphasis) {
-            label.typeface = if (focused) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
-            label.setTextColor(if (focused) theme.text else theme.muted)
-        }
-    }
+    private fun applyFocusState() = Unit
     fun bind(value: Title, click: (Title) -> Unit) {
         open = click; title = value; contentDescription = value.name; tag = "title:${value.key}"; label.text = value.name
         image.refreshDrawableState()
