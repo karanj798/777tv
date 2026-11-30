@@ -23,13 +23,24 @@ class StalkerAccountsTest {
 
     private fun accounts(store: AccountsMemoryStore, now: () -> Long = { 1_000L }) = StalkerAccounts(store, nowMs = now)
 
-    @Test fun `host key is lowercase host plus effective port`() {
-        assertEquals("portal.example:80", portalHostKey("http://portal.example/stalker_portal/c/"))
-        assertEquals("portal.example:80", portalHostKey("HTTP://Portal.Example"))
-        assertEquals("portal.example:443", portalHostKey("https://portal.example/c/"))
-        assertEquals("portal.example:8080", portalHostKey("http://portal.example:8080/c/"))
+    @Test fun `host key is lowercase scheme plus lowercase host plus effective port`() {
+        assertEquals("http://portal.example:80", portalHostKey("http://portal.example/stalker_portal/c/"))
+        assertEquals("http://portal.example:80", portalHostKey("HTTP://Portal.Example"))
+        assertEquals("https://portal.example:443", portalHostKey("https://portal.example/c/"))
+        assertEquals("http://portal.example:8080", portalHostKey("http://portal.example:8080/c/"))
+        assertEquals("https://portal.example:8080", portalHostKey("https://portal.example:8080/c/"))
         assertNull(portalHostKey("portal"))
         assertNull(portalHostKey("not a url"))
+    }
+
+    @Test fun `http and https on the same explicit port do not group`() {
+        val store = AccountsMemoryStore()
+        val http = provider("a", "http://portal.example:8080/c/")
+        val https = provider("b", "https://portal.example:8080/c/")
+        val accounts = accounts(store)
+        assertEquals(listOf("a"), accounts.groupFor(listOf(http, https), http).map { it.id })
+        assertEquals(listOf("b"), accounts.groupFor(listOf(http, https), https).map { it.id })
+        assertEquals(2, accounts.groups(listOf(http, https)).size)
     }
 
     @Test fun `bare domain and fuller path group together`() {
@@ -73,7 +84,7 @@ class StalkerAccountsTest {
         store.usageMap = mapOf("a" to AccountUsage(10, 100), "b" to AccountUsage(2, 900), "c" to AccountUsage(5, 500))
         val accounts = accounts(store)
         accounts.rotateForColdStart(listOf(a, b, c))
-        assertEquals("b", store.active["portal.example:80"])
+        assertEquals("b", store.active["http://portal.example:80"])
         assertEquals("b", accounts.activeFor(listOf(a, b, c), a).id)
     }
 
@@ -83,7 +94,7 @@ class StalkerAccountsTest {
         val b = provider("b", "http://portal.example/c/")
         store.usageMap = mapOf("a" to AccountUsage(3, 500), "b" to AccountUsage(3, 100))
         accounts(store).rotateForColdStart(listOf(a, b))
-        assertEquals("b", store.active["portal.example:80"])
+        assertEquals("b", store.active["http://portal.example:80"])
     }
 
     @Test fun `cold start with no stats picks the first sibling`() {
@@ -91,7 +102,7 @@ class StalkerAccountsTest {
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
         accounts(store).rotateForColdStart(listOf(a, b))
-        assertEquals("a", store.active["portal.example:80"])
+        assertEquals("a", store.active["http://portal.example:80"])
     }
 
     @Test fun `failover order is ascending usage with the most used last`() {
@@ -104,7 +115,7 @@ class StalkerAccountsTest {
         // No recorded active: the LFU pick (c) leads, then ascending usage, most-used (b) last.
         assertEquals(listOf("c", "a", "b"), accounts.failoverOrder(listOf(a, b, c), a).map { it.id })
         // A recorded active leads regardless of its count; the rest stay in LFU order.
-        store.active = mapOf("portal.example:80" to "a")
+        store.active = mapOf("http://portal.example:80" to "a")
         assertEquals(listOf("a", "c", "b"), accounts.failoverOrder(listOf(a, b, c), b).map { it.id })
     }
 
@@ -123,7 +134,7 @@ class StalkerAccountsTest {
         val store = AccountsMemoryStore()
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
-        store.active = mapOf("portal.example:80" to "gone")
+        store.active = mapOf("http://portal.example:80" to "gone")
         store.usageMap = mapOf("a" to AccountUsage(7, 100), "b" to AccountUsage(1, 100))
         assertEquals("b", accounts(store).activeFor(listOf(a, b), a).id)
     }

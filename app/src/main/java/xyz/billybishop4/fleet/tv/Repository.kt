@@ -103,7 +103,10 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
             try {
                 val result = op(candidate)
                 acc.noteServed(candidate)
-                if (candidate.id != recordedActiveId) acc.markActive(candidate)
+                // A one-account host gains no active-provider entry from
+                // ordinary operations; the record only matters when a
+                // sibling could be picked instead.
+                if (attempts.size > 1 && candidate.id != recordedActiveId) acc.markActive(candidate)
                 return result
             } catch (e: PortalDeniedException) { denial = e }
             catch (e: PortalAuthFailedException) { authFailure = e }

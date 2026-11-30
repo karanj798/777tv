@@ -4,24 +4,26 @@ import java.net.URI
 import java.util.Locale
 
 /**
- * The group key for a portal profile URL: the lowercase host plus the
- * effective port (the explicit port, else 443 for https / 80 for http),
- * parsed from the stored URL. Two entries for the same server group
- * together even if one was typed as a bare domain and the other as a
- * fuller path; an http and an https entry for the same host are
- * different keys. Null when the URL does not parse to a host (with a
- * determinable port): such a profile is always a singleton group.
+ * The group key for a portal profile URL: the lowercase scheme plus
+ * the lowercase host plus the effective port (the explicit port, else
+ * 443 for https / 80 for http), parsed from the stored URL. Two entries
+ * for the same server group together even if one was typed as a bare
+ * domain and the other as a fuller path; an http and an https entry
+ * for the same host are different keys, even on the same explicit
+ * port. Null when the URL does not parse to a host (with a determinable
+ * port): such a profile is always a singleton group.
  */
 fun portalHostKey(url: String): String? {
     val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
     val host = uri.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return null
+    val scheme = uri.scheme?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return null
     val port = when {
         uri.port >= 0 -> uri.port
-        uri.scheme?.lowercase(Locale.ROOT) == "https" -> 443
-        uri.scheme?.lowercase(Locale.ROOT) == "http" -> 80
+        scheme == "https" -> 443
+        scheme == "http" -> 80
         else -> return null
     }
-    return "$host:$port"
+    return "$scheme://$host:$port"
 }
 
 /** Persisted per-profile usage: how many Repository operations the account has served, and when it last served one. */
@@ -55,6 +57,8 @@ class StalkerAccounts(
     private val store: ActiveAccountStore,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
+    /** Guards every read-modify-write of the persisted maps, so concurrent Repository operations cannot lose a usage increment or race the active record. */
+    private val lock = Any()
     /** All stalker groups in [providers], in stored order; a profile whose URL yields no host key is its own singleton group. */
     fun groups(providers: List<Provider>): List<List<Provider>> {
         val byKey = linkedMapOf<String, MutableList<Provider>>()
@@ -107,21 +111,27 @@ class StalkerAccounts(
      * the pick. Singletons are untouched.
      */
     fun rotateForColdStart(providers: List<Provider>) {
-        groups(providers).filter { it.size > 1 }.forEach { group -> markActive(lfuOrder(group).first()) }
+        synchronized(lock) {
+            groups(providers).filter { it.size > 1 }.forEach { group -> markActive(lfuOrder(group).first()) }
+        }
     }
 
     /** Records [provider] as the active account for its host group (explicit selection or failover success). No-op for a URL with no host key, and no write when it is already the recorded active. */
     fun markActive(provider: Provider) {
         val key = portalHostKey(provider.url) ?: return
-        val current = store.activeByHost()
-        if (current[key] == provider.id) return
-        store.setActiveByHost(current + (key to provider.id))
+        synchronized(lock) {
+            val current = store.activeByHost()
+            if (current[key] == provider.id) return
+            store.setActiveByHost(current + (key to provider.id))
+        }
     }
 
     /** Credits one successfully served operation to [provider]: its count increments and its lastUsed refreshes. Failed attempts are never credited. */
     fun noteServed(provider: Provider) {
-        val current = store.usage()
-        val previous = current[provider.id] ?: AccountUsage()
-        store.setUsage(current + (provider.id to AccountUsage(previous.count + 1, nowMs())))
+        synchronized(lock) {
+            val current = store.usage()
+            val previous = current[provider.id] ?: AccountUsage()
+            store.setUsage(current + (provider.id to AccountUsage(previous.count + 1, nowMs())))
+        }
     }
 }

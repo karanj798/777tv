@@ -24,9 +24,11 @@ class StalkerAccountFailoverTest {
         val modes = ConcurrentHashMap<String, Mode>()
         val handshakes = ConcurrentHashMap<String, Int>()
         val handshakeAttempts = ConcurrentHashMap<String, Int>()
+        val createLinkCounts = ConcurrentHashMap<String, Int>()
 
         fun handshakes(mac: String) = handshakes[mac] ?: 0
         fun attempts(mac: String) = handshakeAttempts[mac] ?: 0
+        fun createLinks(mac: String) = createLinkCounts[mac] ?: 0
 
         override suspend fun text(url: String, method: String, timeout: Int, headers: Map<String, String>): String {
             val params = url.substringAfter('?', "").split('&').filter { it.isNotEmpty() }.associate {
@@ -38,6 +40,7 @@ class StalkerAccountFailoverTest {
             val mode = modes[mac] ?: Mode.HEALTHY
             if (mode == Mode.NETWORK_DOWN) throw IOException("network down")
             val action = params["action"]
+            if (action == "create_link") createLinkCounts.merge(mac, 1, Int::plus)
             if (action == "handshake") {
                 handshakeAttempts.merge(mac, 1, Int::plus)
                 if (mode == Mode.RATE_LIMITED) throw HttpFailure(429)
@@ -53,6 +56,8 @@ class StalkerAccountFailoverTest {
                 "get_profile" -> """{"id":42,"status":0}"""
                 "get_genres" -> """[{"id":"1","title":"News"}]"""
                 "get_all_channels" -> """{"total_items":1,"max_page_items":14,"data":[{"id":"10","name":"Chan","cmd":"http://cdn.example/10.mpg","tv_genre_id":"1","number":"1"}]}"""
+                "create_link" -> """{"cmd":"ffmpeg http://cdn.example/10.mpg"}"""
+                "get_categories" -> """[{"id":"7","title":"Movies","alias":"movie"}]"""
                 else -> throw HttpFailure(404)
             }
             return "{\"js\":$body}"
@@ -92,7 +97,7 @@ class StalkerAccountFailoverTest {
         assertEquals(listOf("10"), channels.map { it.id })
         assertEquals(1, portal.handshakes(macA))
         assertEquals(1, portal.handshakes(macB))
-        assertEquals("b", store.active["portal.example:80"])
+        assertEquals("b", store.active["http://portal.example:80"])
         assertEquals(1L, store.usageMap["b"]?.count)
         assertTrue(store.usageMap["a"] == null)
 
@@ -115,7 +120,7 @@ class StalkerAccountFailoverTest {
         // The primary exhausted its single re-authentication first.
         assertEquals(2, portal.handshakes(macA))
         assertEquals(1, portal.handshakes(macB))
-        assertEquals("b", store.active["portal.example:80"])
+        assertEquals("b", store.active["http://portal.example:80"])
         assertEquals(1L, store.usageMap["b"]?.count)
     }
 
@@ -124,7 +129,7 @@ class StalkerAccountFailoverTest {
         portal.modes[macA] = Mode.DENIED
         val store = FailoverMemoryStore()
         val a = account("a", macA); val b = account("b", macB); val c = account("c", macC)
-        store.active = mapOf("portal.example:80" to "a")
+        store.active = mapOf("http://portal.example:80" to "a")
         store.usageMap = mapOf("a" to AccountUsage(1, 100), "b" to AccountUsage(9, 100), "c" to AccountUsage(2, 100))
         val repo = repository(portal, store, listOf(a, b, c))
 
@@ -133,7 +138,7 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.handshakes(macC))
         // The most-used sibling was never attempted.
         assertEquals(0, portal.attempts(macB))
-        assertEquals("c", store.active["portal.example:80"])
+        assertEquals("c", store.active["http://portal.example:80"])
     }
 
     @Test fun `most used sibling serves as last resort when the less used also denies`() = runBlocking {
@@ -142,7 +147,7 @@ class StalkerAccountFailoverTest {
         portal.modes[macC] = Mode.DENIED
         val store = FailoverMemoryStore()
         val a = account("a", macA); val b = account("b", macB); val c = account("c", macC)
-        store.active = mapOf("portal.example:80" to "a")
+        store.active = mapOf("http://portal.example:80" to "a")
         store.usageMap = mapOf("a" to AccountUsage(1, 100), "b" to AccountUsage(9, 100), "c" to AccountUsage(2, 100))
         val repo = repository(portal, store, listOf(a, b, c))
 
@@ -150,7 +155,7 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.handshakes(macA))
         assertEquals(1, portal.handshakes(macC))
         assertEquals(1, portal.handshakes(macB))
-        assertEquals("b", store.active["portal.example:80"])
+        assertEquals("b", store.active["http://portal.example:80"])
     }
 
     @Test fun `all accounts denied surfaces the denial with one handshake per account`() = runBlocking {
@@ -193,7 +198,7 @@ class StalkerAccountFailoverTest {
 
         assertEquals(listOf("10"), repo.channels(a).map { it.id })
         assertEquals(0, portal.attempts(macD))
-        assertEquals("b", store.active["portal.example:80"])
+        assertEquals("b", store.active["http://portal.example:80"])
     }
 
     @Test fun `a 429 surfaces with no failover`() = runBlocking {
@@ -243,7 +248,7 @@ class StalkerAccountFailoverTest {
         store.usageMap = mapOf("a" to AccountUsage(5, 100), "b" to AccountUsage(0, 0))
         val repo = repository(portal, store, listOf(a, b))
         repo.rotateAccountsForColdStart(listOf(a, b))
-        assertEquals("b", store.active["portal.example:80"])
+        assertEquals("b", store.active["http://portal.example:80"])
 
         // Seven serves take b's count (7) past a's (5); no mid-session re-pick happens.
         repeat(7) { assertEquals(listOf("10"), repo.channels(a).map { it.id }) }
@@ -251,7 +256,7 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.handshakes(macB))
         assertEquals(7L, store.usageMap["b"]?.count)
         assertEquals(5L, store.usageMap["a"]?.count)
-        assertEquals("b", store.active["portal.example:80"])
+        assertEquals("b", store.active["http://portal.example:80"])
     }
 
     @Test fun `a single account host surfaces a denial directly with bare client handshake counts`() = runBlocking {
@@ -265,5 +270,60 @@ class StalkerAccountFailoverTest {
         catch (e: PortalDeniedException) { assertTrue(e.message.orEmpty().contains("denied access")) }
         // Same as the bare client: a denial is not an expiry, so exactly one handshake and no re-authentication.
         assertEquals(1, portal.handshakes(macA))
+    }
+
+    @Test fun `liveWatch fails over to the sibling and the dead account never sees create_link`() = runBlocking {
+        val portal = FakePortal()
+        portal.modes[macA] = Mode.DENIED
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        val repo = repository(portal, store, listOf(a, b))
+        val channel = Channel("10", "Chan", "", command = "http://cdn.example/10.mpg")
+
+        val watch = repo.liveWatch(a, channel)
+        assertEquals("b", watch.provider?.id)
+        assertEquals("http://cdn.example/10.mpg", watch.stream.url)
+        // The denied account failed at get_profile, before any create_link.
+        assertEquals(0, portal.createLinks(macA))
+        assertEquals(1, portal.createLinks(macB))
+        assertEquals(1, portal.handshakes(macA))
+        assertEquals(1, portal.handshakes(macB))
+        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals(1L, store.usageMap["b"]?.count)
+        assertTrue(store.usageMap["a"] == null)
+    }
+
+    @Test fun `vodCategories fails over to the sibling when the primary is denied`() = runBlocking {
+        val portal = FakePortal()
+        portal.modes[macA] = Mode.DENIED
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        val repo = repository(portal, store, listOf(a, b))
+
+        val categories = repo.vodCategories(a)
+        assertEquals(listOf("7"), categories.map { it.id })
+        assertEquals(listOf("Movies"), categories.map { it.title })
+        assertEquals(1, portal.handshakes(macA))
+        assertEquals(1, portal.handshakes(macB))
+        assertEquals("b", store.active["http://portal.example:80"])
+        assertEquals(1L, store.usageMap["b"]?.count)
+        assertTrue(store.usageMap["a"] == null)
+    }
+
+    @Test fun `probe is not wrapped and never attempts a sibling or counts usage`() = runBlocking {
+        val portal = FakePortal()
+        portal.modes[macA] = Mode.DENIED
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        val repo = repository(portal, store, listOf(a, b))
+
+        try { repo.probe(a); fail("Denied portal accepted") }
+        catch (e: PortalDeniedException) { assertTrue(e.message.orEmpty().contains("denied access")) }
+        assertEquals(1, portal.handshakes(macA))
+        // The sibling was never attempted: not even a handshake on its MAC.
+        assertEquals(0, portal.attempts(macB))
+        assertEquals(0, portal.handshakes(macB))
+        assertTrue(store.usageMap.isEmpty())
+        assertTrue(store.active.isEmpty())
     }
 }
