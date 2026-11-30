@@ -518,3 +518,133 @@ pushed.
   pass.
 - Change label: fix: startup selects the default account; LFU orders
   failover only.
+
+## Amendment 2 (2026-11-29, post-ship): switch-first on token death — yield to a sibling instead of stealing the token back
+
+Karan's goal, verbatim:
+
+> "provide auto remediation when token is stolen by another client
+> when the user logs in via different app"
+
+What he hit in live testing: he played a channel in 777tv, then opened
+StbEmu with the SAME account and played content there. StbEmu's login
+invalidated our token (one token per account), our stream died, and
+the player's retry re-authenticated on the same account — stealing
+the token back and crashing StbEmu. The shipped ladder heals in place
+first and only fails over when the fresh token is also rejected. That
+is the wrong remediation for his goal: when another client holds the
+account, we should YIELD to a sibling account so both apps keep
+working, not punish the user's own other app.
+
+This amendment supersedes the heal-first ladder wherever the design
+above conflicts with it:
+
+- **Switch-first when a sibling exists:** when an operation hits
+  token death (the `ExpiredPortal` classification) on the serving
+  account, the host group has at least one sibling, and the
+  "Automatic account switching" flag is on, the same-account
+  re-authentication is NOT spent. The failure surfaces to the failover
+  layer immediately and selection begins (existing LFU/cooldown
+  ordering). The first sibling that serves becomes active (existing
+  stickiness + "Switched to account" notice). The yielded account
+  gets its failure stamp — it is unavailable (held by another
+  client), so the stamp's ordering semantics stay honest.
+- **Fallback:** if every sibling fails too, the original account's
+  single re-auth heal is spent THEN, as the last resort (the death
+  may have been mere expiry, or the other client may have left). If
+  that also fails, the error surfaces per the existing all-fail rules
+  (a denial outranks an authorization failure).
+- **No sibling, or flag off:** behavior is EXACTLY the pre-amendment
+  ladder — heal in place with the single re-auth; no switch is
+  possible or allowed. With the flag off the Repository is built with
+  `accounts == null`, so this is by construction, as before.
+- **"Access denied": unchanged** — immediate selection when siblings
+  exist, the error itself when none.
+- **Unchanged:** triggers remain auth-class only; never on
+  429/network/HTML/invalid responses; never mid-stream (the player's
+  fresh `liveWatch` retry is the establishment that may switch, as
+  before); startup still selects the default unconditionally and
+  silently; an explicit profile open still serves that profile.
+
+### Implementation (smallest change)
+
+The re-auth lives inside `StalkerClient.session()`, which retries a
+token rejection once before throwing `PortalAuthFailedException`.
+The session gains a deferral mode instead of a restructuring:
+
+- `session()` and the session-based client operations take a trailing
+  `deferReauth: Boolean = false`. With deferral on, the first
+  `ExpiredPortal` still evicts the session (nothing stale is reused)
+  but throws a new internal signal, `PortalTokenDiedException`,
+  instead of pausing and re-authenticating — the re-auth stays
+  unspent and the 2 s re-auth pause is skipped, so remediation is
+  immediate. `probe()` never defers: it stays per-account exact.
+- `Repository.stalkerOp`'s operation lambda gains the deferral flag.
+  The first attempt runs deferred ONLY when the failover order has
+  more than one candidate (a sibling exists); siblings run with
+  their normal in-session re-auth, exactly as before. A
+  `PortalTokenDiedException` from the first attempt is caught like
+  the other auth signals: the account is stamped and selection
+  proceeds.
+- The fallback re-runs the incumbent's operation once, still
+  deferred. Because the deferred attempt evicted the session, this
+  call's fresh authentication IS the deferred re-auth being spent —
+  exactly one additional handshake for the original account. If the
+  token is rejected again, the deferred signal converts to
+  `PortalAuthFailedException` (the failure the in-place ladder would
+  have produced). The single-re-auth bound therefore holds in every
+  path: per operation, the original account sees at most its initial
+  establishment plus one re-auth — the same worst case as before the
+  amendment — and each sibling at most its own establishment plus its
+  own single re-auth (unchanged). The handshake throttle
+  (`MIN_HANDSHAKE_INTERVAL_MS`) and the 429-never-retry invariant are
+  untouched. Non-auth errors still abort the pass immediately, as
+  today, so a sibling's 429 or network failure skips the fallback
+  too — the fallback is the last resort of the AUTH pass, not a
+  general retry.
+
+### Accepted cost (documented at Karan's direction)
+
+A mere portal-side token expiry with no thief also moves the session
+to a sibling when one exists — the app cannot distinguish a stolen
+token from an expired one, and yielding is the remediation Karan
+asked for. The move is sticky for the session, the sibling's catalog
+cache may be cold on first use, and the next launch returns to the
+default account as always.
+
+### Tests amended
+
+`StalkerAccountFailoverTest` (the FakePortal gains a token-validity
+model: a handshake records its issued token per MAC, a data call
+carrying a superseded token gets the portal's bare "Authorization
+failed." answer, and a `steal(mac)` helper plays the other client):
+
+- (a/f) The narrated StbEmu scenario, twice over (channels and
+  liveWatch): the account serves and its session is cached; another
+  client steals the token; the next operation switches to the
+  sibling with NO re-authentication spent on the victim (its
+  handshake count does not move), the sibling serves, the switch
+  event names it, and the victim is stamped.
+- The pre-amendment test "auth failure after reauth fails over to
+  sibling" is amended to the new ladder: with a sibling present the
+  primary now spends exactly ONE handshake before the switch (its
+  deferred token death), not two.
+- (b) Every sibling denied after a theft: the yielded account's
+  deferred re-auth is spent as the fallback and heals (the thief is
+  gone; a fresh handshake revalidates) — the original serves, stays
+  active, records no switch event, and the successful serve clears
+  its failure stamp. Handshake counts pin the bound: victim 2
+  (establishment + the one re-auth), each sibling 1.
+- (c) No sibling: a stolen token heals in place with exactly the one
+  re-auth (2 handshakes), and a permanently rejecting single account
+  surfaces `PortalAuthFailedException` after exactly one re-auth —
+  the pre-amendment behavior, unchanged.
+- (d) Flag off (`accounts == null`) with a sibling configured: the
+  token death heals in place (attempted), the sibling is never
+  attempted.
+- (e) Denial paths unchanged — including "a denial outranks an
+  authorization failure when every account fails", whose handshake
+  counts (primary 2, sibling 1) still hold under the new ladder: the
+  primary's second handshake is now its fallback establishment.
+- Full suite stays at the environmental baseline (46 failures,
+  set-identical).
