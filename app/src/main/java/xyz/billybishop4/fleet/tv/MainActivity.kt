@@ -324,6 +324,8 @@ class MainActivity : ComponentActivity() {
         } finally { restoringFocus=false }
     }
     internal fun render() {
+        // One-shot account-switch notice: shown once as a Toast, then cleared.
+        model.accountNotice?.let { notice -> Toast.makeText(this, notice, Toast.LENGTH_LONG).show(); model.clearAccountNotice() }
         val route = model.route; val next = key(route)
         val changed=screenKey!=next || screenRoute!=route
         if (lastLarge != model.preferences.largePosters) { posterPool.clear(); lastLarge = model.preferences.largePosters }

@@ -22,6 +22,7 @@ data class Preferences(
     val defaultProfileId: String = "",
     val vodEnabled: Boolean = false,
     val showVodProviderName: Boolean = true,
+    val accountFailover: Boolean = true,
 ) {
     fun json() = JSONObject().apply {
         put("startupScreen", startSection); put("largePosters", largePosters)
@@ -33,6 +34,7 @@ data class Preferences(
         put("defaultProfileId", defaultProfileId)
         put("vodEnabled", vodEnabled)
         put("showVodProviderName", showVodProviderName)
+        put("accountFailover", accountFailover)
     }
     companion object {
         fun decode(j: JSONObject) = Preferences(
@@ -52,6 +54,7 @@ data class Preferences(
             defaultProfileId = j.optString("defaultProfileId").take(256),
             vodEnabled = j.optBoolean("vodEnabled"),
             showVodProviderName = j.optBoolean("showVodProviderName", true),
+            accountFailover = j.optBoolean("accountFailover", true),
             // Stored JSON from the removed selectable-skins experiment
             // may carry an orphaned "theme" key; it is simply never
             // read, so old preferences decode unchanged.

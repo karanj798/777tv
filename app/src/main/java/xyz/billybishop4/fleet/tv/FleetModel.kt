@@ -75,9 +75,13 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     val addonDraft:String get()=addonDraftValue
     private var fixtureAddons:List<Addon>?=null
     var repository by state(makeRepository()); private set
-    /** The one Repository factory: every construction gets the live profile list and the account-grouping store, so failover sees the same profiles the UI does. */
+    /** The one Repository factory: every construction gets the live profile list and — only while the account-failover preference is on — the account-grouping store, so flag-off is the pre-feature code path by construction. */
     private fun makeRepository(): Repository = Repository(addons, stalkerCatalogCache = store.stalkerCatalogCache(),
-        stalkerProviders = { providers }, accounts = StalkerAccounts(store))
+        stalkerProviders = { providers }, accounts = if (preferences.accountFailover) StalkerAccounts(store) else null)
+    /** One-shot notice naming the account an automatic switch landed on; MainActivity shows it as a Toast and clears it. */
+    var accountNotice by state<String?>(null); private set
+    fun noteAccountSwitch(p: Provider) { accountNotice = "Switched to account '${p.name}'" }
+    fun clearAccountNotice() { accountNotice = null }
     private val initialSection = startSectionFor(preferences.startSection, preferences.vodEnabled)
     val sections: List<Section> get() = visibleSections(preferences.vodEnabled)
     var route by state<Route>(Route.Browse(initialSection)); private set
@@ -232,6 +236,9 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         }
     }
     private fun load() {
+        // A failover inside a previous screen's own loads surfaces here,
+        // at the next model load, instead of being lost.
+        repository.consumeAccountSwitch()?.let { noteAccountSwitch(it) }
         cancelStreams()
         if((route as? Route.Detail)?.title?.type!="series")selectedEpisode=null
         progress = store.progress()
@@ -248,12 +255,21 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
             }
             is Route.Sources -> loadSourceStreams(page.title,page.episode)
             is Route.Channels -> {
+                // Reconcile the route to the account that actually serves
+                // this host before the screen is built, so headers and
+                // per-profile UI state name and key to the serving account.
+                val serving = repository.activeAccountFor(page.provider)
+                if (serving.id != page.provider.id) { route = Route.Channels(serving); noteAccountSwitch(serving); load(); return }
                 if (browsingProvider != page.provider.id) { browsingProvider = page.provider.id; channelGroup = "All channels"; channelQuery = ""; onlyFavoriteChannels = false }
                 if (channelProvider == page.provider && channels.isNotEmpty()) { forceChannelRefresh = false; cancelLoad() }
                 else { val force = forceChannelRefresh; forceChannelRefresh = false
                     channels = emptyList(); request { channels = repository.channels(page.provider, force); channelProvider = page.provider } }
             }
-            is Route.Vod -> cancelLoad()
+            is Route.Vod -> {
+                val serving = repository.activeAccountFor(page.provider)
+                if (serving.id != page.provider.id) { route = Route.Vod(serving); noteAccountSwitch(serving) }
+                cancelLoad()
+            }
             Route.AddProvider -> {
                 cancelLoad()
                 if (providerDraft == null || !providerDraftIsNew) { providerDraft = Provider(UUID.randomUUID().toString(), "", ""); providerDraftIsNew = true }
@@ -476,6 +492,9 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         if (providerStorageError) { error = "Saved providers could not be decrypted. Reset provider storage in Settings before adding a provider."; return }
         try {
             val provider = validateProvider(value)
+            duplicateAccount(providers, provider)?.let { existing ->
+                throw UserMessage("This account already exists — \"${existing.name}\" uses the same server and MAC address.")
+            }
             val openFirstProfile=route==Route.AddProvider && providers.isEmpty()
             val updated = if (providers.any { it.id == provider.id }) providers.map { if (it.id == provider.id) provider else it } else providers + provider
             store.providers(updated); providers = updated
@@ -506,7 +525,12 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     }
     fun discardProviderDraft() { providerDraft = null; back() }
     fun updatePreferences(value: Preferences) {
+        val failoverWas = preferences.accountFailover
         preferences = Preferences.decode(value.json()); store.preferences(preferences)
+        // Flipping the failover flag rebuilds the Repository so the new
+        // construction (accounts present or null) takes effect at once;
+        // turning it on mid-session does not rotate (cold-start only).
+        if (preferences.accountFailover != failoverWas) repository = makeRepository()
         if (!preferences.vodEnabled) {
             val scrubbed = history.map(::scrubVodLocation)
             history.clear(); history.addAll(scrubbed)
