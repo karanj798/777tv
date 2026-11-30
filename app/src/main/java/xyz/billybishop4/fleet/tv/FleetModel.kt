@@ -75,7 +75,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     val addonDraft:String get()=addonDraftValue
     private var fixtureAddons:List<Addon>?=null
     /** The one account-grouping instance: shared by every Repository construction and by the provider save path (a MAC-changing edit resets the account record), so all accounting writes serialize on the same lock. Declared before [repository], whose factory reads it. */
-    private val stalkerAccounts = StalkerAccounts(store, defaultProviderId = { preferences.defaultProfileId })
+    private val stalkerAccounts = StalkerAccounts(store)
     var repository by state(makeRepository()); private set
     /** The one Repository factory: every construction gets the live profile list and — only while the account-failover preference is on — the account-grouping store, so flag-off is the pre-feature code path by construction. */
     private fun makeRepository(): Repository = Repository(addons, stalkerCatalogCache = store.stalkerCatalogCache(),
@@ -136,8 +136,19 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         var metadataAt:Long?=null,var refreshMetadata:Boolean=false)
     private val seriesPages=linkedMapOf<String,SeriesPage>()
 
-    val defaultProfile: Provider? get() = providers.firstOrNull { it.kind == "stalker" && it.id == preferences.defaultProfileId }
-        ?: providers.firstOrNull { it.kind == "stalker" }
+    /**
+     * The persisted id of the profile the user is currently on — the
+     * last explicitly opened provider, or the account a load last
+     * reconciled to as serving. App-managed state (there is no
+     * user-designated default profile anymore): it survives restarts,
+     * so the app resumes on the profile it was last using.
+     */
+    private var currentProfileId: String = store.currentProfileId()
+        set(value) { if (field != value) { field = value; store.currentProfileId(value) } }
+    /** The profile the user is currently on, or null when no stalker profile has been opened yet (or the recorded one was deleted). */
+    val currentProfile: Provider? get() = providers.firstOrNull { it.kind == "stalker" && it.id == currentProfileId }
+    /** The profile a shell section opens: the current profile, else the first stalker profile overall (bootstrap). */
+    private fun entryProfile(): Provider? = resolveEntryProfile(providers, currentProfile?.id)
 
     // One-time, idempotent migrations from per-profile storage to
     // hostname-group storage (see DomainMigration). Each reads the
@@ -170,7 +181,18 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         val storedActive = store.activeByHost()
         val migratedActive = DomainMigration.activeByHost(storedActive, providers)
         if (migratedActive != storedActive) store.setActiveByHost(migratedActive)
-        repository.selectStartupAccounts(providers)
+        // One-time upgrade seed: on the first launch of the build that
+        // replaced the default-profile designation with managed state,
+        // groups with no recorded active account are seeded from the
+        // legacy default rule, so this launch starts where the previous
+        // build would have. The marker is set only when the seed
+        // actually ran (with the failover flag off there is no grouping
+        // state to seed; it happens at the first flag-on start instead).
+        if (!store.activeStateSeeded() && repository.seedActiveAccounts(providers, store.legacyDefaultProfileId())) store.markActiveStateSeeded()
+        // Startup keeps each group's recorded active account (sticky
+        // across restarts) and bootstraps only the groups that have
+        // none — it never re-picks an account.
+        repository.ensureStartupAccounts(providers)
         when (initialSection) {
             Section.LIVE -> enterLive()
             Section.VOD -> enterVod()
@@ -179,23 +201,23 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         load()
     }
     private fun enterLive() {
-        val profile = defaultProfile
+        val profile = entryProfile()
         if (profile == null) route = Route.Browse(Section.LIVE)
-        else route = Route.Channels(profile)
+        else { currentProfileId = profile.id; route = Route.Channels(profile) }
     }
-    /** The VOD section is the default profile's video club; with no profile it lands on the same profiles screen Live TV uses. */
+    /** The VOD section is the current profile's video club — the profile the user is on, not a designated default; entering via VOD makes the resolved profile current. With no profile it lands on the same profiles screen Live TV uses. */
     private fun enterVod() {
         if (!preferences.vodEnabled) return
-        val profile = defaultProfile
+        val profile = entryProfile()
         if (profile == null) route = Route.Browse(Section.VOD)
-        else route = Route.Vod(profile)
+        else { currentProfileId = profile.id; route = Route.Vod(profile) }
     }
     fun top(section: Section) {
         if (section == Section.VOD && !preferences.vodEnabled) return
         val root=history.isEmpty() && when(section) {
             Section.SEARCH -> route==Route.Browse(Section.SEARCH)
-            Section.LIVE -> route is Route.Channels || (route==Route.Browse(Section.LIVE) && defaultProfile==null)
-            Section.VOD -> route is Route.Vod || (route==Route.Browse(Section.VOD) && defaultProfile==null)
+            Section.LIVE -> route is Route.Channels || (route==Route.Browse(Section.LIVE) && entryProfile()==null)
+            Section.VOD -> route is Route.Vod || (route==Route.Browse(Section.VOD) && entryProfile()==null)
         }
         if(this.section==section && root)return
         this.section = section; history.clear(); route = Route.Browse(section)
@@ -205,17 +227,14 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     }
     fun showProfiles() { section = Section.LIVE; history.clear(); route = Route.Browse(Section.LIVE); load() }
     fun manageProfiles() { open(Route.Browse(Section.LIVE));section=Section.LIVE }
-    fun makeDefaultProfile(id: String) {
-        if (providers.none { it.id == id && it.kind == "stalker" }) return
-        updatePreferences(preferences.copy(defaultProfileId = id))
-    }
     fun open(next: Route) {
         val target=if(next is Route.Sources && next.title.type=="series")Route.Detail(next.title,next.episode) else next
         if (vodRouteBlocked(target, preferences.vodEnabled)) return
-        // Explicitly opening a profile makes it the active account for its host.
+        // Explicitly opening a profile makes it the active account for
+        // its host and the app's current profile.
         when (target) {
-            is Route.Channels -> repository.noteProfileOpened(target.provider)
-            is Route.Vod -> repository.noteProfileOpened(target.provider)
+            is Route.Channels -> { repository.noteProfileOpened(target.provider); currentProfileId = target.provider.id }
+            is Route.Vod -> { repository.noteProfileOpened(target.provider); currentProfileId = target.provider.id }
             else -> Unit
         }
         if(target is Route.Detail && target.title.type=="series" && (route as? Route.Detail)?.title?.key==target.title.key) {
@@ -294,7 +313,10 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
                 // Reconcile the route to the account that actually serves
                 // this host before the screen is built, so headers and
                 // per-profile UI state name and key to the serving account.
+                // The serving account is also the app's current profile:
+                // a failover moves "current" to the account now serving.
                 val serving = repository.activeAccountFor(page.provider)
+                currentProfileId = serving.id
                 if (serving.id != page.provider.id) { route = Route.Channels(serving); noteAccountSwitch(serving); load(); return }
                 if (browsingProvider != page.provider.id) { browsingProvider = page.provider.id; channelGroup = "All channels"; channelQuery = ""; onlyFavoriteChannels = false }
                 if (channelProvider == page.provider && channels.isNotEmpty()) { forceChannelRefresh = false; cancelLoad() }
@@ -303,6 +325,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
             }
             is Route.Vod -> {
                 val serving = repository.activeAccountFor(page.provider)
+                currentProfileId = serving.id
                 if (serving.id != page.provider.id) { route = Route.Vod(serving); noteAccountSwitch(serving) }
                 cancelLoad()
             }
@@ -544,7 +567,6 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
                 is Route.EditProvider -> if(old.provider.id==provider.id)Route.EditProvider(provider) else old
                 else -> old
             })
-            if (preferences.defaultProfileId.isBlank() || providers.none { it.id == preferences.defaultProfileId && it.kind == "stalker" }) makeDefaultProfile(provider.id)
             providerDraft = null; back()
             if(openFirstProfile)open(Route.Channels(provider))
         }
@@ -690,8 +712,6 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
                 importStatus = "Couldn't save the imported accounts on this device. Try again."
                 return
             }
-            if (preferences.defaultProfileId.isBlank() || providers.none { it.id == preferences.defaultProfileId && it.kind == "stalker" })
-                makeDefaultProfile(added.first().id)
         }
         importStatus = buildString {
             append(if (added.size == 1) "Imported 1 account." else "Imported ${added.size} accounts.")
@@ -701,9 +721,9 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     fun clearHistory() { store.clearHistory(); progress = emptyList() }
     fun resetProviders() {
         try {
-            store.resetProviders(); providers = emptyList(); providerStorageError = false; favorites = emptySet(); store.favorites(emptySet()); hiddenCategories = emptyMap(); providerDraft = null
+            currentProfileId = ""; store.resetProviders(); providers = emptyList(); providerStorageError = false; favorites = emptySet(); store.favorites(emptySet()); hiddenCategories = emptyMap(); providerDraft = null
             hiddenVodCategories = emptyMap(); legacyHiddenVodCategories = emptyMap(); vodFavorites = emptyList(); store.vodFavorites(emptyList())
-            updatePreferences(preferences.copy(defaultProfileId = "")); channelProvider = null; channels = emptyList()
+            channelProvider = null; channels = emptyList()
             for(i in history.indices)if(history[i].route is Route.Channels || history[i].route is Route.Vod || history[i].route is Route.EditProvider || (history[i].route as? Route.Player)?.watch?.live==true)
                 history[i]=Location(Route.Browse(Section.LIVE),Section.LIVE)
             if(route is Route.Channels || route is Route.Vod || route is Route.EditProvider || (route as? Route.Player)?.watch?.live==true) {
@@ -728,7 +748,10 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
             if (activeMap.values.contains(id)) store.setActiveByHost(activeMap.filterValues { it != id })
             val usageMap = store.usage()
             if (id in usageMap) store.setUsage(usageMap - id)
-            if (preferences.defaultProfileId == id) updatePreferences(preferences.copy(defaultProfileId = providers.firstOrNull { it.kind == "stalker" }?.id.orEmpty()))
+            // Deleting the current profile clears the recorded current
+            // id: nothing dangles — section entry bootstraps to the
+            // earliest remaining profile on next use.
+            if (currentProfileId == id) currentProfileId = ""
             // Group data — favorites and category visibility — belongs to
             // the hostname group, not to this profile: it is NOT scrubbed
             // here. It survives for the group's remaining accounts, and

@@ -103,10 +103,15 @@ class TvFlowTest:NativeTestBase(){
         click("Test connection");await{ui{a.model.connectionStatus!=null||a.model.error!=null}};assertEquals("Connected · 2 channels",ui{a.model.connectionStatus});click("Save profile");await{find("Edited fixture")!=null}
         deleteProfile("Edited fixture",false);assertNotNull(find("Edited fixture"));deleteProfile("Edited fixture");await{ui{a.model.providers.none{it.name=="Edited fixture"}}}
     }
-    @Test fun defaultProfilePersistsAndDeletingDefaultSelectsRemaining(){
-        val first=fixture();val second=fixture("Second fixture");addFixture(first);addFixture(second);profileAction("Second fixture","Set as default");await{ui{Store(a).preferences().defaultProfileId==second.id&&a.hasWindowFocus()}}
+    @Test fun currentProfilePersistsAndDeletingCurrentSelectsRemaining(){
+        val first=fixture();val second=fixture("Second fixture");addFixture(first);addFixture(second)
+        // Opening a profile makes it the app's current profile, persisted as managed state.
+        ui{a.model.open(Route.Channels(second))};await{ui{a.model.currentProfile?.id==second.id&&a.hasWindowFocus()}}
         ui{a.model.updatePreferences(a.model.preferences.copy(startSection="Live TV"));val store=androidx.lifecycle.ViewModelStore();try{val fresh=androidx.lifecycle.ViewModelProvider(store,androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(a.application))[FleetModel::class.java];assertEquals(second.id,(fresh.route as Route.Channels).provider.id)}finally{store.clear()}}
-        deleteProfile("Second fixture");await{ui{a.model.defaultProfile?.id==first.id}};deleteProfile("Fixture IPTV");await{ui{a.model.defaultProfile==null}}
+        // Deleting the current profile leaves nothing dangling: the next
+        // section entry bootstraps to the earliest remaining profile.
+        deleteProfile("Second fixture");ui{a.model.top(Section.LIVE)};await{ui{a.model.currentProfile?.id==first.id}}
+        deleteProfile("Fixture IPTV");await{ui{a.model.currentProfile==null}}
     }
     @Test fun corruptDataDoesNotCrashOrOverwriteCredentials(){
         ui{val prefs=a.getSharedPreferences("fleet-tv",0);val keys=listOf("saved","progress","providers-encrypted");val old=keys.associateWith{prefs.getString(it,null)}

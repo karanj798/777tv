@@ -61,19 +61,24 @@ class RobustnessTest {
         val expected=Preferences(startSection="On-Demand",largePosters=true,showRecent=false,showContinue=false,
             showMyList=false,resume=false,largestFirst=false,speed=1.5f,seekSeconds=30,audioLanguage="hi",
             subtitleLanguage="fr",subtitles=true,videoFit="Zoom",liveBufferSeconds=6,liveRetries=1,
-            liveSort="A–Z",defaultProfileId="living-room-default")
+            liveSort="A–Z")
         for(legacy in listOf("mpv","ExoPlayer","unknown")) {
             val decoded=Preferences.decode(expected.json().put("videoEngine",legacy))
             assertEquals(expected,decoded)
             assertFalse(decoded.json().has("videoEngine"))
         }
+        // The removed default-profile designation leaves an orphaned
+        // stored key: it decodes away and is never written back.
+        val withOrphan=Preferences.decode(expected.json().put("defaultProfileId","living-room-default"))
+        assertEquals(expected,withOrphan)
+        assertFalse(withOrphan.json().has("defaultProfileId"))
     }
     @Test fun `fresh and legacy preferences start on demand while other saved choices survive`() {
         assertEquals("On-Demand",Preferences().startSection)
         for(legacy in listOf("Live TV","Search","unknown")) {
-            val input=Preferences(largePosters=true,speed=1.5f,defaultProfileId="saved-profile").json()
+            val input=Preferences(largePosters=true,speed=1.5f).json()
             input.remove("startupScreen");input.put("startSection",legacy)
-            assertEquals(Preferences(largePosters=true,speed=1.5f,defaultProfileId="saved-profile"),Preferences.decode(input))
+            assertEquals(Preferences(largePosters=true,speed=1.5f),Preferences.decode(input))
         }
     }
     @Test fun `explicit startup choices survive reload and invalid choices fall back to on demand`() {

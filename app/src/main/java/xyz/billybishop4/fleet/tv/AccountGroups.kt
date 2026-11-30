@@ -29,6 +29,20 @@ fun portalGroupKey(url: String): String? {
 fun providerGroupKey(provider: Provider): String =
     portalGroupKey(provider.url) ?: "provider:${provider.id}"
 
+/**
+ * The profile a shell section (Live TV / VOD) opens: the app's
+ * current profile ([currentId] — the last explicitly opened or
+ * currently serving profile) when it still exists, else the first
+ * stalker profile overall — the bootstrap rule, used when no current
+ * profile has been established yet or the recorded one was deleted.
+ * Null when there are no stalker profiles at all. There is no
+ * user-designated "default" profile anymore; the app manages this
+ * state itself.
+ */
+fun resolveEntryProfile(providers: List<Provider>, currentId: String?): Provider? =
+    providers.firstOrNull { it.kind == "stalker" && it.id == currentId }
+        ?: providers.firstOrNull { it.kind == "stalker" }
+
 /** Persisted per-profile usage: how many Repository operations the account has served, when it last served one, and when it last failed authorization (0 = not cooling down). */
 data class AccountUsage(val count: Long = 0, val lastUsedMs: Long = 0, val lastFailureMs: Long = 0)
 
@@ -82,20 +96,22 @@ interface ActiveAccountStore {
  * save-time duplicate validation existed cannot produce an
  * identical-twin failover pass.
  *
- * The active account per host group is sticky within a session: it
- * changes only on startup selection ([selectStartupActive]), an
- * explicit selection ([markActive]), or a failover success — never
- * merely because its usage count rose past a sibling's mid-session.
- * Startup selection is unconditional: each group's active account is
- * reset to the group default (see [groupDefault]) at process start,
- * even while the default is inside its cooldown — selection among
- * siblings is reactive only and begins when an operation actually
- * hits an auth-class error on the serving account.
+ * The active account per host group is sticky: it changes only on
+ * an explicit selection ([markActive]) or a failover success —
+ * never merely because its usage count rose past a sibling's
+ * mid-session — and it persists across process restarts. Startup
+ * ([ensureStartupActive]) never re-picks: a recorded active that is
+ * still in its group starts active again (even inside its
+ * cooldown); only a group with no recorded active, or whose
+ * recorded active is gone, bootstraps to its earliest-created
+ * profile. Selection among siblings is reactive only and begins
+ * when an operation actually hits an auth-class error on the
+ * serving account. There is no user-designated default account;
+ * the app manages this state itself (spec Amendment 5).
  */
 class StalkerAccounts(
     private val store: ActiveAccountStore,
     private val nowMs: () -> Long = System::currentTimeMillis,
-    private val defaultProviderId: () -> String? = { null },
 ) {
     /** Guards every read-modify-write of the persisted maps, so concurrent Repository operations cannot lose a usage increment or race the active record. */
     private val lock = Any()
@@ -133,16 +149,6 @@ class StalkerAccounts(
         return failed in 1..now && now - failed < COOLDOWN_MS
     }
 
-    /**
-     * The group's default account: the app's default provider (the id
-     * [defaultProviderId] supplies, matching FleetModel's notion of the
-     * default profile) when it belongs to the group, else the
-     * earliest-created profile in the group — groups preserve the
-     * stored profile order, so that is the group's first member.
-     */
-    fun groupDefault(group: List<Provider>): Provider =
-        group.firstOrNull { it.id == defaultProviderId() } ?: group.first()
-
     /** [group] in failover candidate order: non-cooling siblings in LFU order first, then cooling siblings in LFU order. Used only once an operation has failed on the serving account — never to pre-select at startup. */
     fun selectionOrder(group: List<Provider>): List<Provider> {
         val usage = store.usage()
@@ -157,12 +163,12 @@ class StalkerAccounts(
         return store.activeByHost()[key]
     }
 
-    /** The account an operation for [requested] resolves to: the recorded active if it is still in the group, else the group default (active-account state being (re)initialized resolves to the default, never to a usage-based pick). */
+    /** The account an operation for [requested] resolves to: the recorded active if it is still in the group, else the bootstrap pick — the group's earliest-created profile (groups preserve stored order). Resolution is never usage-based. */
     fun activeFor(providers: List<Provider>, requested: Provider): Provider {
         val group = groupFor(providers, requested)
         if (group.size == 1) return group.first()
         val recorded = recordedActiveId(providers, requested)
-        return group.firstOrNull { it.id == recorded } ?: groupDefault(group)
+        return group.firstOrNull { it.id == recorded } ?: group.first()
     }
 
     /** Attempt order for one operation: the active account first, then the remaining siblings in selection order (healthy before cooling, most-used last within each partition). */
@@ -174,18 +180,53 @@ class StalkerAccounts(
     }
 
     /**
-     * Startup selection, once per process: records each multi-account
-     * host group's default account (see [groupDefault]) as its active
-     * account. Unconditional by design — usage counts and cooldown
-     * stamps are NOT consulted, so a default inside its 12h cooldown
-     * still starts active; if it is genuinely dead, its first
-     * operation's auth error is what begins sibling selection.
-     * Returning to the default is not a switch: nothing here raises a
+     * Startup state resolution, once per process: a multi-account
+     * host group whose recorded active account is still a member
+     * keeps it — a failover winner or an explicit pick from a
+     * previous session is this session's starting account (sticky
+     * across restarts). Only a group with no recorded active, or
+     * whose recorded active is gone (its profile was deleted),
+     * bootstraps: its earliest-created profile is recorded as
+     * active. Usage counts and cooldown stamps are NOT consulted,
+     * so a recorded active inside its 12h cooldown still starts
+     * active; if it is genuinely dead, its first operation's auth
+     * error is what begins sibling selection. Nothing here raises a
      * switch event or notice. Singletons are untouched.
      */
-    fun selectStartupActive(providers: List<Provider>) {
+    fun ensureStartupActive(providers: List<Provider>) {
         synchronized(lock) {
-            groups(providers).filter { it.size > 1 }.forEach { group -> markActive(groupDefault(group)) }
+            val recorded = store.activeByHost()
+            groups(providers).filter { it.size > 1 }.forEach { group ->
+                val key = portalGroupKey(group.first().url) ?: return@forEach
+                if (group.none { it.id == recorded[key] }) markActive(group.first())
+            }
+        }
+    }
+
+    /**
+     * One-time upgrade seeding, run by the model only on the first
+     * launch of the build that replaced the default-profile
+     * designation with managed state: each multi-account group with
+     * NO recorded active account is seeded from the legacy rule —
+     * the old default provider ([legacyDefaultId], read from the
+     * stored preferences of the previous build) when it belongs to
+     * the group, else the group's earliest-created profile — so the
+     * first launch starts where the previous build would have. A
+     * group whose recorded active is still a member is never
+     * overwritten; a stale recorded id (profile since deleted)
+     * counts as unrecorded.
+     */
+    fun seedActiveFromLegacyDefault(providers: List<Provider>, legacyDefaultId: String?) {
+        synchronized(lock) {
+            val recorded = store.activeByHost()
+            val legacy = legacyDefaultId?.takeIf { it.isNotBlank() }
+            groups(providers).filter { it.size > 1 }.forEach { group ->
+                val key = portalGroupKey(group.first().url) ?: return@forEach
+                // A recorded id that is no longer a group member is
+                // stale, not an active account: it seeds like an
+                // unrecorded group (mirrors ensureStartupActive).
+                if (group.none { it.id == recorded[key] }) markActive(group.firstOrNull { it.id == legacy } ?: group.first())
+            }
         }
     }
 

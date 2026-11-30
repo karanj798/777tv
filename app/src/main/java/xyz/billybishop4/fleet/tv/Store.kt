@@ -22,6 +22,20 @@ class Store(context: Context) : ActiveAccountStore {
         catch (_: Exception) { readWarning = "Some saved titles or history could not be read. You can clear them in Settings."; JSONArray() }
     fun preferences(): Preferences = runCatching { Preferences.decode(JSONObject(prefs.getString("preferences", "{}")!!)) }.getOrElse { Preferences() }
     fun preferences(value: Preferences) { prefs.edit().putString("preferences", value.json().toString()).apply() }
+    /**
+     * The legacy default-profile designation, read from the raw stored
+     * preferences JSON: [Preferences] no longer carries the field (a
+     * stored "defaultProfileId" key is orphaned and never decoded), but
+     * the one-time active-account seeding still needs the value the
+     * previous build stored. Blank when none was ever set.
+     */
+    fun legacyDefaultProfileId(): String = runCatching { JSONObject(prefs.getString("preferences", "{}")!!).optString("defaultProfileId").take(256) }.getOrDefault("")
+    /** The app's current profile: the last explicitly opened or currently serving provider, persisted so a restart resumes on it. Managed state, not a user preference — there is no default-profile designation anymore. */
+    fun currentProfileId(): String = prefs.getString("current-profile-id", "")!!
+    fun currentProfileId(value: String) { prefs.edit().putString("current-profile-id", value).apply() }
+    /** One-shot marker for the upgrade seeding of active accounts from the legacy default (see StalkerAccounts.seedActiveFromLegacyDefault): set only once the seed has actually run. */
+    fun activeStateSeeded(): Boolean = prefs.getBoolean("active-state-seeded-v1", false)
+    fun markActiveStateSeeded() { prefs.edit().putBoolean("active-state-seeded-v1", true).apply() }
     fun favorites(): Set<String> = prefs.getStringSet("channel-favorites", emptySet())!!.toSet()
     fun favorites(value: Set<String>) { prefs.edit().putStringSet("channel-favorites", value.toSet()).apply() }
     fun hiddenCategories() = readHiddenCategories("hidden-channel-categories")
@@ -121,7 +135,7 @@ class Store(context: Context) : ActiveAccountStore {
     }
     fun resetProviders() {
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("fleet-tv-providers") }
-        prefs.edit().remove("providers-encrypted").remove("hidden-channel-categories").remove("hidden-vod-categories").remove("hidden-vod-categories-by-group").remove("active-provider-by-host").remove("account-usage").apply()
+        prefs.edit().remove("providers-encrypted").remove("hidden-channel-categories").remove("hidden-vod-categories").remove("hidden-vod-categories-by-group").remove("active-provider-by-host").remove("account-usage").remove("current-profile-id").apply()
         stalkerCatalogCache().clearAll()
     }
     /** Catalog cache rooted in app-private internal storage, never in SharedPreferences. */

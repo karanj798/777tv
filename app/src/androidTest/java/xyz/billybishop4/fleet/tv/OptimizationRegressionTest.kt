@@ -34,7 +34,7 @@ class OptimizationRegressionTest : NativeTestBase() {
         ui { a.model.showProfiles();a.model.updatePreferences(Preferences());a.model.server("http://10.0.2.2:8878");a.model.saveProvider(p);a.model.open(Route.Channels(p)) }
         await { find(p.name)!=null && ui { !a.model.busy && a.model.channels.size==6000 } }
         ui {
-            a.model.makeDefaultProfile(p.id);a.model.toggleFavorite(p,a.model.channels.first());a.model.setCategoryVisible(p.id,"News",false)
+            a.model.toggleFavorite(p,a.model.channels.first());a.model.setCategoryVisible(p.id,"News",false)
             a.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
             assertEquals(6000,a.model.channels.size)
             a.model.top(Section.SEARCH)

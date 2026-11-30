@@ -442,18 +442,18 @@ class BrowseNavigationTest:NativeTestBase() {
     @Test fun profilesHaveOnePrimaryAndOneMenuAndDeleteCancelPreservesData() {
         val first=Provider("browse-room-one","Living room","http://10.0.2.2:8878/stalker_portal/",mac="00:1A:79:00:00:01")
         val second=first.copy(id="browse-room-two",name="Bedroom")
-        ui { a.model.showProfiles();a.model.saveProvider(first);a.model.saveProvider(second);a.model.makeDefaultProfile(first.id);a.model.showProfiles() }
+        ui { a.model.showProfiles();a.model.saveProvider(first);a.model.saveProvider(second);a.model.showProfiles() }
         await { tagged("profile:"+second.id)?.isShown==true }
         val primary=tagged("profile:"+second.id)!!
         assertEquals(2,ui { descendants(primary.parent as ViewGroup).count { it.isShown && it.isFocusable } })
         deleteProfile(second.name,confirm=false)
         assertTrue(ui { a.model.providers.any { it.id==second.id } })
         await { tagged("profile-options:"+second.id)?.hasFocus()==true }
-        profileAction(second.name,"Set as default")
-        await { ui { a.model.defaultProfile?.id==second.id } }
         screenshot("browse-profiles")
         activateTag("profile:"+second.id)
         await { ui { (a.model.route as? Route.Channels)?.provider?.id==second.id } }
+        // Opening the profile is what makes it the app's current profile now.
+        await { ui { a.model.currentProfile?.id==second.id } }
     }
     @Test fun searchReselectPreservesResultsAndClearReturnsFocusInOneAction() {
         field("Search movies and shows","Fleet")

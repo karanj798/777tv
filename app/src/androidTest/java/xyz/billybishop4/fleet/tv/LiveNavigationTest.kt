@@ -34,7 +34,7 @@ class LiveNavigationTest : NativeTestBase() {
         ui {
             a.model.showProfiles(); a.model.updatePreferences(Preferences()); a.model.server("http://10.0.2.2:8878")
             a.model.providers.filter { it.id == profile.id }.forEach { a.model.removeProvider(it.id) }
-            a.model.saveProvider(profile); a.model.makeDefaultProfile(profile.id); a.model.open(Route.Channels(profile))
+            a.model.saveProvider(profile); a.model.open(Route.Channels(profile))
         }
         await { find(profile.name) != null && ui { !a.model.busy && a.model.channels.size == 2 && (a.model.route as? Route.Channels)?.provider?.id == profile.id } }
         count(2); await { tagged("channel:1")?.isShown == true }

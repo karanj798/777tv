@@ -10,7 +10,9 @@ import org.junit.Test
 
 class PerformanceTest:NativeTestBase(){
     @Test fun scrollConfiguredLiveListAndRecordFramesAndMemory(){
-        assumeTrue(ui{a.model.defaultProfile!=null})
+        // Any configured stalker profile suffices: section entry
+        // bootstraps to it when nothing has been opened yet.
+        assumeTrue(ui{a.model.providers.any{it.kind=="stalker"}})
         ui{a.model.top(Section.LIVE)}
         await(60000){ui{!a.model.busy&&a.model.channels.isNotEmpty()}}
         await{tagged("channels") is RecyclerView&&ui{(a.window.decorView.findTag("channels")as RecyclerView).childCount>0}}
