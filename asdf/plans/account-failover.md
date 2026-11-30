@@ -359,4 +359,54 @@ known MockWebServer/JVM-TCP failures; 230 run after round 1 + fixes).
 
 ## Outcome
 
-_(filled in at ship time)_
+SHIPPED 2026-11-29. Branch feature/account-failover: 6caa35d (plan),
+d3ecb2a + 329b7f1 (round-1 implementation + tests), 7e7a9e4 (round-1
+review fixes), d6f47ee (plan update: confirmed decisions), 4daab18 +
+d5951d5 + 249880a (round 2: cooldown + established-answers metric;
+default-on flag, visible switches, duplicate validation; tests),
+e27fcf2 (round-2 review fixes); merged to main as 7639c28 and pushed.
+
+- As built: host groups keyed by scheme://host:port; per-host active
+  account persisted in Store; LFU selection (count asc, LRU tie-break)
+  with a 12h auth-failure cooldown partition (cooled accounts are
+  deprioritized, never excluded; success clears the stamp); usage
+  counted only at successful portal answers inside the Repository
+  fetch workers (cache hits never count); failover on the two typed
+  signals only (PortalDeniedException, PortalAuthFailedException —
+  UserMessage subclasses with byte-identical messages), one pass over
+  the group, denial preferred when all fail; probe() unwrapped;
+  no mid-stream failover. Flag: Preferences.accountFailover (default
+  ON), toggle on the Live TV settings page; OFF builds the Repository
+  with accounts == null (the pre-feature path). Visibility: Channels/
+  Vod routes reconcile to the serving account, and automatic switches
+  raise a one-shot Toast naming the new account. Duplicates:
+  saveProvider rejects a same-host-key + same-normalized-MAC profile,
+  naming the existing one; grouping dedupes legacy twin MACs.
+- Reviews: round 1 @code-reviewer APPROVE, @security-reviewer PASS;
+  round-2 delta @security-reviewer PASS, @code-reviewer CHANGES
+  REQUESTED → fixed in e27fcf2 (Playback consumes the pending switch
+  event so the notice fires once; cooldown future-timestamp clamp;
+  dead lfuOrder removed; refresh-path single-credit, VOD cache-hit,
+  12h-boundary and duplicate-edge tests added). Consciously accepted:
+  a failover sibling serving channels() from its disk cache is marked
+  active but its cooldown is not cleared (cache hits are not counted
+  serves, per the confirmed metric); the single-slot notice state can
+  coalesce two different hosts' switches raised inside one load().
+- Tests: full pure-JVM suite 251 run / 46 failures — the failure set
+  is byte-identical to the environmental baseline (MockWebServer /
+  JVM-TCP); 48 new account tests across StalkerAccountsTest and
+  StalkerAccountFailoverTest, all passing.
+- APK: manual pipeline, only classes3.dex replaced (11,948 → 11,973
+  defined classes, no source-level class lost; additions are the
+  account-failover classes). ~/workspace/777tv-0.14.1-dev.apk,
+  6,465,192 bytes, SHA-256 a83e208f…, verify-apk.sh: APK GATE: PASS,
+  same persistent cert — installs over the top. dev3 release asset
+  replaced (size verified via gh) and notes appended. Scrub:
+  git grep -i gdrive = 0.
+- Change label: feature: multi-account failover + load balancing
+  per host.
+- TV check is Karan's: with a second account on the same host (coming
+  later), kill the active account's token via StbEmu or use a denied
+  account — Live/VOD should keep working on the sibling with a
+  "Switched to account" notice; the Settings toggle (Live TV page)
+  turns the behavior off entirely.
