@@ -270,16 +270,17 @@ class StalkerAccountFailoverTest {
         assertTrue(store.usageMap.values.all { it.count == 0L })
     }
 
-    @Test fun `the startup default sticks for the whole session even as its count passes a sibling`() = runBlocking {
+    @Test fun `the startup bootstrap pick sticks for the whole session even as its count passes a sibling`() = runBlocking {
         val portal = FakePortal()
         val store = FailoverMemoryStore()
         val a = account("a", macA); val b = account("b", macB)
         store.usageMap = mapOf("a" to AccountUsage(0, 0), "b" to AccountUsage(5, 100))
         val repo = repository(portal, store, listOf(a, b))
-        // Startup selects the default (a, earliest created) — not the LFU pick.
-        repo.selectStartupAccounts(listOf(a, b))
+        // Nothing recorded: startup bootstraps to a (earliest created)
+        // — not the LFU pick.
+        repo.ensureStartupAccounts(listOf(a, b))
         assertEquals("a", store.active["portal.example"])
-        // Startup selection is not a switch: no event is recorded.
+        // Startup resolution is not a switch: no event is recorded.
         assertNull(repo.consumeAccountSwitch())
 
         // Seven serves take a's count (7) past b's (5); no mid-session re-pick happens.
@@ -291,13 +292,36 @@ class StalkerAccountFailoverTest {
         assertEquals("a", store.active["portal.example"])
     }
 
-    @Test fun `a default in cooldown still starts active and the first operations error begins selection`() = runBlocking {
+    @Test fun `a failover winner from a previous session serves first in the next session`() = runBlocking {
+        val portal = FakePortal()
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        // The previous session failed over to b and recorded it active;
+        // a is healthy and less used, but there is no bounce-back.
+        store.active = mapOf("portal.example" to "b")
+        store.usageMap = mapOf("a" to AccountUsage(0, 0), "b" to AccountUsage(4, 100))
+        val repo = repository(portal, store, listOf(a, b))
+
+        repo.ensureStartupAccounts(listOf(a, b))
+        assertEquals("b", store.active["portal.example"])
+        // Keeping the recorded active is not a switch: no event.
+        assertNull(repo.consumeAccountSwitch())
+
+        // The first operation of the new session is served by b.
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertEquals(1, portal.handshakes(macB))
+        assertEquals(0, portal.attempts(macA))
+        assertEquals("b", store.active["portal.example"])
+    }
+
+    @Test fun `a cooling bootstrap pick still starts active and the first operations error begins selection`() = runBlocking {
         val portal = FakePortal()
         portal.modes[macA] = Mode.DENIED
         val store = FailoverMemoryStore()
         val a = account("a", macA); val b = account("b", macB); val c = account("c", macC)
-        // The default (a) carries a fresh cooldown stamp from a failure
-        // moments ago; b is the most-used healthy sibling, c the less-used.
+        // The bootstrap pick (a, earliest created) carries a fresh
+        // cooldown stamp from a failure moments ago; b is the most-used
+        // healthy sibling, c the less-used.
         store.usageMap = mapOf(
             "a" to AccountUsage(0, 0, System.currentTimeMillis()),
             "b" to AccountUsage(9, 100),
@@ -305,13 +329,13 @@ class StalkerAccountFailoverTest {
         )
         val repo = repository(portal, store, listOf(a, b, c))
 
-        // Startup is unconditional: the cooling default is selected, no
-        // sibling is pre-picked, and no switch event is recorded.
-        repo.selectStartupAccounts(listOf(a, b, c))
+        // Startup never consults cooldown: the bootstrap pick starts,
+        // no sibling is pre-picked, and no switch event is recorded.
+        repo.ensureStartupAccounts(listOf(a, b, c))
         assertEquals("a", store.active["portal.example"])
         assertNull(repo.consumeAccountSwitch())
 
-        // The first operation hits the denial on the incumbent default;
+        // The first operation hits the denial on the incumbent;
         // only now does selection begin — LFU-first healthy sibling (c)
         // serves, the most-used (b) is never attempted.
         assertEquals(listOf("10"), repo.channels(a).map { it.id })

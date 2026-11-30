@@ -159,8 +159,14 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         }
         throw denial ?: authFailure ?: error("No account attempted")
     }
-    /** Startup account selection over the app's current profiles: each host group's default becomes its active account; a no-op without account grouping. */
-    fun selectStartupAccounts(providers: List<Provider>) { accounts?.selectStartupActive(providers) }
+    /** Startup account-state resolution over the app's current profiles: each host group keeps its recorded active account (sticky across restarts), bootstrapping only groups with none recorded or whose recorded account is gone; a no-op without account grouping. */
+    fun ensureStartupAccounts(providers: List<Provider>) { accounts?.ensureStartupActive(providers) }
+    /** One-time upgrade seeding of active accounts from the legacy default-profile designation; returns false (and seeds nothing) without account grouping, so the caller leaves its one-shot marker unset. */
+    fun seedActiveAccounts(providers: List<Provider>, legacyDefaultId: String?): Boolean {
+        val acc = accounts ?: return false
+        acc.seedActiveFromLegacyDefault(providers, legacyDefaultId)
+        return true
+    }
     /** An explicitly opened profile becomes its host group's active account; a no-op without account grouping. */
     fun noteProfileOpened(provider: Provider) { if (provider.kind == "stalker") accounts?.markActive(provider) }
     /**

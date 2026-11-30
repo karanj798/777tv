@@ -23,7 +23,7 @@ class NavigationRobustnessTest:NativeTestBase() {
     }
     @After fun stop() { ui { a.model.showProfiles();a.model.discardProviderDraft() } }
     private fun rootChannels() {
-        ui { a.model.saveProvider(p);a.model.makeDefaultProfile(p.id);a.model.top(Section.LIVE) }
+        ui { a.model.saveProvider(p);a.model.top(Section.LIVE) }
         await { find(p.name)!=null && tagged("channel:1")?.isShown==true && ui{!a.model.busy && (a.model.route as? Route.Channels)?.provider==p} }
     }
     @Test fun savingFirstProfileOpensItsChannelsWithoutASecondSelection() {
@@ -31,7 +31,7 @@ class NavigationRobustnessTest:NativeTestBase() {
         click("Save profile")
         await { find(p.name)!=null && tagged("channel:1")?.isShown==true && ui{!a.model.busy} }
         assertEquals(p.name,ui { (a.model.route as Route.Channels).provider.name })
-        assertEquals(ui { (a.model.route as Route.Channels).provider.id },ui { a.model.preferences.defaultProfileId })
+        assertEquals(ui { (a.model.route as Route.Channels).provider.id },ui { a.model.currentProfile?.id })
     }
     @Test fun reselectingRootLiveTabKeepsThePlayerAndRootBackDoesNotOpenProfiles() {
         rootChannels();ui { a.window.decorView.findTag("channel:1")!!.apply { requestFocus();performClick() } }

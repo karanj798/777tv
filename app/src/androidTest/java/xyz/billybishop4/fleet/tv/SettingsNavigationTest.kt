@@ -75,7 +75,7 @@ class SettingsNavigationTest : NativeTestBase() {
     @Test fun startupScreenDefaultsToOnDemandAndSavedChoiceControlsColdStart() {
         val p=profile("Startup fixture")
         ui {
-            a.model.saveProvider(p);a.model.makeDefaultProfile(p.id)
+            a.model.saveProvider(p)
             val legacy=a.model.preferences.json().apply { remove("startupScreen");put("startSection","Live TV") }
             a.getSharedPreferences("fleet-tv",0).edit().putString("preferences",legacy.toString()).commit()
         }
@@ -88,7 +88,7 @@ class SettingsNavigationTest : NativeTestBase() {
                     assertEquals(section,fresh.section)
                     if(section==Section.LIVE)assertEquals(p.id,(fresh.route as Route.Channels).provider.id)
                     else assertEquals(Route.Browse(Section.SEARCH),fresh.route)
-                    assertEquals(p.id,fresh.defaultProfile?.id)
+                    assertEquals(p.id,fresh.currentProfile?.id)
                 } finally { owner.clear() }
             }
         }
@@ -109,7 +109,7 @@ class SettingsNavigationTest : NativeTestBase() {
         assertTrue(device.wait(Until.hasObject(By.clazz("android.widget.CheckedTextView").text("On-Demand").checked(true)),10000)==true)
         device.pressBack()
         await { ui { tagged("setting:Startup screen")?.hasFocus()==true } }
-        assertEquals(p.id,ui { a.model.preferences.defaultProfileId })
+        assertEquals(p.id,ui { a.model.currentProfile?.id })
         screenshot("startup-screen-setting")
     }
 
@@ -227,16 +227,17 @@ class SettingsNavigationTest : NativeTestBase() {
         await { ui { a.model.providerDraft == null && a.model.providers.none { it.id == draftId } } }
     }
 
-    @Test fun playbackResetKeepsTheDefaultProfileAndProviderData() {
-        val first = profile("Settings first fixture"); val second = profile("Settings default fixture")
+    @Test fun playbackResetKeepsTheCurrentProfileAndProviderData() {
+        val first = profile("Settings first fixture"); val second = profile("Settings current fixture")
         ui {
-            a.model.saveProvider(first); a.model.saveProvider(second); a.model.makeDefaultProfile(second.id)
+            a.model.saveProvider(first); a.model.saveProvider(second); a.model.open(Route.Channels(second))
             a.model.updatePreferences(a.model.preferences.copy(largePosters = true, videoFit = "Zoom", speed = 1.5f))
         }
         openSettings(); click("Data & storage"); click("Reset playback and appearance"); click("Confirm reset")
         await { ui { !a.model.preferences.largePosters && a.model.preferences.videoFit == "Fit" && a.model.preferences.speed == 1f } }
-        assertEquals(second.id, ui { a.model.preferences.defaultProfileId })
-        assertEquals(second.id, ui { a.model.defaultProfile?.id })
+        // The reset touches preferences only: the app's current profile
+        // (managed state, not a preference) and the provider data stay.
+        assertEquals(second.id, ui { a.model.currentProfile?.id })
         assertTrue(ui { Store(a).providers().getOrThrow().map { it.id }.containsAll(listOf(first.id, second.id)) })
     }
 }

@@ -83,47 +83,75 @@ class StalkerAccountsTest {
         assertEquals(2, accounts.groups(listOf(a, b)).size)
     }
 
-    @Test fun `startup selects the earliest created profile as the group default regardless of usage`() {
+    @Test fun `startup bootstraps a group with no recorded active to its earliest created profile regardless of usage`() {
         val store = AccountsMemoryStore()
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
         val c = provider("c", "http://portal.example/c/")
-        // Usage would LFU-pick b; startup ignores usage entirely.
+        // Usage would LFU-pick b; the bootstrap ignores usage entirely.
         store.usageMap = mapOf("a" to AccountUsage(10, 100), "b" to AccountUsage(2, 900), "c" to AccountUsage(5, 500))
         val accounts = accounts(store)
-        accounts.selectStartupActive(listOf(a, b, c))
+        accounts.ensureStartupActive(listOf(a, b, c))
         assertEquals("a", store.active["portal.example"])
         assertEquals("a", accounts.activeFor(listOf(a, b, c), a).id)
     }
 
-    @Test fun `startup selects the app default provider when it belongs to the group`() {
+    @Test fun `startup with no stats bootstraps to the first sibling`() {
         val store = AccountsMemoryStore()
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
-        // a is earlier AND less used; the app default (b) still wins.
-        store.usageMap = mapOf("a" to AccountUsage(0, 0), "b" to AccountUsage(3, 100))
-        val accounts = StalkerAccounts(store, nowMs = { 1_000L }, defaultProviderId = { "b" })
-        accounts.selectStartupActive(listOf(a, b))
+        accounts(store).ensureStartupActive(listOf(a, b))
+        assertEquals("a", store.active["portal.example"])
+    }
+
+    @Test fun `startup keeps a failover pick from a previous session (sticky across restarts)`() {
+        val store = AccountsMemoryStore()
+        val a = provider("a", "http://portal.example/c/")
+        val b = provider("b", "http://portal.example/c/")
+        // Last session failed over to b and recorded it active; the new
+        // launch starts on b — state is sticky, there is no home
+        // account to bounce back to.
+        store.active = mapOf("portal.example" to "b")
+        val accounts = accounts(store)
+        accounts.ensureStartupActive(listOf(a, b))
         assertEquals("b", store.active["portal.example"])
         assertEquals("b", accounts.activeFor(listOf(a, b), a).id)
     }
 
-    @Test fun `startup with no stats selects the first sibling`() {
+    @Test fun `upgrade seeding records the legacy default for a group with no recorded active`() {
         val store = AccountsMemoryStore()
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
-        accounts(store).selectStartupActive(listOf(a, b))
-        assertEquals("a", store.active["portal.example"])
+        // a is earlier; the previous build's stored default (b) seeds
+        // the group so the first launch of the new build matches it.
+        accounts(store).seedActiveFromLegacyDefault(listOf(a, b), legacyDefaultId = "b")
+        assertEquals("b", store.active["portal.example"])
     }
 
-    @Test fun `startup undoes a failover pick from a previous session by returning to the default`() {
+    @Test fun `upgrade seeding never overwrites a recorded active`() {
         val store = AccountsMemoryStore()
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
-        // Last session failed over to b and recorded it active.
+        val c = provider("c", "http://portal.example/c/")
+        // b is already the recorded active (a failover winner); the
+        // legacy default (c) must not displace it.
         store.active = mapOf("portal.example" to "b")
-        accounts(store).selectStartupActive(listOf(a, b))
+        accounts(store).seedActiveFromLegacyDefault(listOf(a, b, c), legacyDefaultId = "c")
+        assertEquals("b", store.active["portal.example"])
+    }
+
+    @Test fun `upgrade seeding falls back to the earliest created when the legacy default is not in the group`() {
+        val store = AccountsMemoryStore()
+        val a = provider("a", "http://portal.example/c/")
+        val b = provider("b", "http://portal.example/c/")
+        // The legacy default names a profile of another host (or one
+        // since deleted); the group seeds to its earliest member.
+        accounts(store).seedActiveFromLegacyDefault(listOf(a, b), legacyDefaultId = "gone")
         assertEquals("a", store.active["portal.example"])
+        // No legacy default at all seeds the same way.
+        val fresh = AccountsMemoryStore()
+        accounts(fresh).seedActiveFromLegacyDefault(listOf(a, b), legacyDefaultId = null)
+        assertEquals("a", fresh.active["portal.example"])
     }
 
     @Test fun `failover order is ascending usage with the most used last`() {
@@ -133,7 +161,7 @@ class StalkerAccountsTest {
         val c = provider("c", "http://portal.example/c/")
         store.usageMap = mapOf("a" to AccountUsage(5, 100), "b" to AccountUsage(9, 100), "c" to AccountUsage(1, 100))
         val accounts = accounts(store)
-        // No recorded active: the group default (a, earliest created) is the
+        // No recorded active: the bootstrap pick (a, earliest created) is the
         // incumbent and leads; the remaining siblings follow in ascending
         // usage, most-used (b) last.
         assertEquals(listOf("a", "c", "b"), accounts.failoverOrder(listOf(a, b, c), a).map { it.id })
@@ -153,34 +181,92 @@ class StalkerAccountsTest {
         assertEquals("b", accounts.failoverOrder(listOf(a, b), a).first().id)
     }
 
-    @Test fun `a recorded active that left the group falls back to the group default`() {
+    @Test fun `a recorded active that left the group falls back to the earliest created profile`() {
         val store = AccountsMemoryStore()
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
         store.active = mapOf("portal.example" to "gone")
-        // b is the least used; resolution still falls back to the default (a).
+        // b is the least used; resolution still falls back to the
+        // bootstrap pick (a, earliest created), never to usage.
         store.usageMap = mapOf("a" to AccountUsage(7, 100), "b" to AccountUsage(1, 100))
         assertEquals("a", accounts(store).activeFor(listOf(a, b), a).id)
+    }
+
+    @Test fun `deleting the recorded active bootstraps the group to the earliest remaining profile`() {
+        val store = AccountsMemoryStore()
+        val a = provider("a", "http://portal.example/c/")
+        val b = provider("b", "http://portal.example/c/")
+        val c = provider("c", "http://portal.example/c/")
+        // b was the recorded active and has been deleted (the model
+        // also scrubs the entry on deletion; a stale entry resolves
+        // the same way). The group bootstraps to a — nothing dangles.
+        store.active = mapOf("portal.example" to "b")
+        val accounts = accounts(store)
+        accounts.ensureStartupActive(listOf(a, c))
+        assertEquals("a", store.active["portal.example"])
+        assertEquals("a", accounts.activeFor(listOf(a, c), c).id)
+    }
+
+    // ---- Shell section entry (current profile, no default) ----
+
+    @Test fun `entry profile is the current profile when it still exists`() {
+        val a = provider("a", "http://portal.example/c/")
+        val b = provider("b", "http://other.example/c/")
+        assertEquals("b", resolveEntryProfile(listOf(a, b), currentId = "b")?.id)
+        assertEquals("a", resolveEntryProfile(listOf(a, b), currentId = "a")?.id)
+    }
+
+    @Test fun `entry profile bootstraps to the first stalker profile when current is missing or deleted`() {
+        val a = provider("a", "http://portal.example/c/")
+        val b = provider("b", "http://other.example/c/")
+        assertEquals("a", resolveEntryProfile(listOf(a, b), currentId = null)?.id)
+        assertEquals("a", resolveEntryProfile(listOf(a, b), currentId = "")?.id)
+        assertEquals("a", resolveEntryProfile(listOf(a, b), currentId = "deleted")?.id)
+    }
+
+    @Test fun `entry profile skips non-stalker profiles and is null without any stalker profile`() {
+        val xtream = provider("x", "http://portal.example/c/").copy(kind = "xtream")
+        val a = provider("a", "http://portal.example/c/")
+        // A non-stalker id recorded as current never resolves to it.
+        assertEquals("a", resolveEntryProfile(listOf(xtream, a), currentId = "x")?.id)
+        assertNull(resolveEntryProfile(listOf(xtream), currentId = "x"))
+        assertNull(resolveEntryProfile(emptyList(), currentId = null))
     }
 
     // ---- Cooldown (round 2) ----
 
     private val hourMs = 60L * 60 * 1000
 
-    @Test fun `startup selects the default even while it is cooling down`() {
+    @Test fun `startup bootstrap ignores cooldown when no active is recorded`() {
         val store = AccountsMemoryStore()
         val now = 100 * hourMs
         val a = provider("a", "http://portal.example/c/")
         val b = provider("b", "http://portal.example/c/")
-        // a is the default (earliest) and the least used, but failed 1h ago
+        // a is the earliest created and the least used, but failed 1h ago
         // (cooling); b is the most used and healthy.
         store.usageMap = mapOf("a" to AccountUsage(0, 0, now - hourMs), "b" to AccountUsage(10, 500))
         val accounts = accounts(store, now = { now })
         // Failover candidate order still deprioritizes the cooling account…
         assertEquals(listOf("b", "a"), accounts.selectionOrder(listOf(a, b)).map { it.id })
-        // …but startup is unconditional: the default starts active anyway.
-        accounts.selectStartupActive(listOf(a, b))
+        // …but the startup bootstrap never consults cooldown either:
+        // with nothing recorded, the earliest-created profile starts.
+        accounts.ensureStartupActive(listOf(a, b))
         assertEquals("a", store.active["portal.example"])
+    }
+
+    @Test fun `a recorded active inside its cooldown still starts active`() {
+        val store = AccountsMemoryStore()
+        val now = 100 * hourMs
+        val a = provider("a", "http://portal.example/c/")
+        val b = provider("b", "http://portal.example/c/")
+        // b is the recorded active and failed 1h ago (cooling); a is
+        // healthy. Stickiness wins: startup keeps b, and only b's
+        // first operation error would begin selection.
+        store.active = mapOf("portal.example" to "b")
+        store.usageMap = mapOf("a" to AccountUsage(10, 500), "b" to AccountUsage(0, 0, now - hourMs))
+        val accounts = accounts(store, now = { now })
+        accounts.ensureStartupActive(listOf(a, b))
+        assertEquals("b", store.active["portal.example"])
     }
 
     @Test fun `a failure exactly at the cooldown boundary is no longer cooling`() {
@@ -192,7 +278,7 @@ class StalkerAccountsTest {
         store.usageMap = mapOf("a" to AccountUsage(0, 0, now - StalkerAccounts.COOLDOWN_MS), "b" to AccountUsage(10, 500))
         val accounts = accounts(store, now = { now })
         assertEquals(listOf("a", "b"), accounts.selectionOrder(listOf(a, b)).map { it.id })
-        accounts.selectStartupActive(listOf(a, b))
+        accounts.ensureStartupActive(listOf(a, b))
         assertEquals("a", store.active["portal.example"])
     }
 
@@ -204,11 +290,11 @@ class StalkerAccountsTest {
         store.usageMap = mapOf("a" to AccountUsage(0, 0, now - 13 * hourMs), "b" to AccountUsage(10, 500))
         val accounts = accounts(store, now = { now })
         assertEquals(listOf("a", "b"), accounts.selectionOrder(listOf(a, b)).map { it.id })
-        accounts.selectStartupActive(listOf(a, b))
+        accounts.ensureStartupActive(listOf(a, b))
         assertEquals("a", store.active["portal.example"])
     }
 
-    @Test fun `when every sibling is cooling the failover order still leads with the lfu head and startup still picks the default`() {
+    @Test fun `when every sibling is cooling the failover order still leads with the lfu head and startup still bootstraps by stored order`() {
         val store = AccountsMemoryStore()
         val now = 100 * hourMs
         val a = provider("a", "http://portal.example/c/")
@@ -216,9 +302,10 @@ class StalkerAccountsTest {
         store.usageMap = mapOf("a" to AccountUsage(5, 100, now - hourMs), "b" to AccountUsage(2, 100, now - 2 * hourMs))
         val accounts = accounts(store, now = { now })
         assertEquals(listOf("b", "a"), accounts.selectionOrder(listOf(a, b)).map { it.id })
-        accounts.selectStartupActive(listOf(a, b))
+        accounts.ensureStartupActive(listOf(a, b))
         assertEquals("a", store.active["portal.example"])
-        // The no-recorded-active fallback is the group default, not the LFU head.
+        // The no-recorded-active fallback is the bootstrap pick
+        // (earliest created), not the LFU head.
         store.active = emptyMap()
         assertEquals("a", accounts.activeFor(listOf(a, b), a).id)
     }

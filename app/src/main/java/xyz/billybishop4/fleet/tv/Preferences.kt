@@ -19,7 +19,6 @@ data class Preferences(
     val liveBufferSeconds: Int = 3,
     val liveRetries: Int = 2,
     val liveSort: String = "Provider",
-    val defaultProfileId: String = "",
     val vodEnabled: Boolean = false,
     val showVodProviderName: Boolean = true,
     val accountFailover: Boolean = true,
@@ -31,7 +30,6 @@ data class Preferences(
         put("speed", speed); put("seekSeconds", seekSeconds)
         put("audioLanguage", audioLanguage); put("subtitleLanguage", subtitleLanguage); put("subtitles", subtitles)
         put("videoFit", videoFit); put("liveBufferSeconds", liveBufferSeconds); put("liveRetries", liveRetries); put("liveSort", liveSort)
-        put("defaultProfileId", defaultProfileId)
         put("vodEnabled", vodEnabled)
         put("showVodProviderName", showVodProviderName)
         put("accountFailover", accountFailover)
@@ -51,13 +49,17 @@ data class Preferences(
             subtitles = j.optBoolean("subtitles"), videoFit = j.optString("videoFit").takeIf { it in listOf("Fit", "Fill", "Zoom") } ?: "Fit",
             liveBufferSeconds = j.optInt("liveBufferSeconds", 3).takeIf { it in listOf(3, 6, 10) } ?: 3,
             liveRetries = j.optInt("liveRetries", 2).coerceIn(0, 3), liveSort = j.optString("liveSort").takeIf { it in listOf("Provider", "A–Z") } ?: "Provider",
-            defaultProfileId = j.optString("defaultProfileId").take(256),
             vodEnabled = j.optBoolean("vodEnabled"),
             showVodProviderName = j.optBoolean("showVodProviderName", true),
             accountFailover = j.optBoolean("accountFailover", true),
-            // Stored JSON from the removed selectable-skins experiment
-            // may carry an orphaned "theme" key; it is simply never
-            // read, so old preferences decode unchanged.
+            // Stored JSON from removed features may carry orphaned
+            // keys — "theme" from the selectable-skins experiment and
+            // "defaultProfileId" from the default-profile designation
+            // (replaced by app-managed current/active state); they are
+            // simply never read, so old preferences decode unchanged.
+            // The one consumer of the legacy default value, the
+            // one-time active-account seed, reads it from the raw
+            // stored JSON via Store.legacyDefaultProfileId().
         )
         private fun language(value: String) = value.takeIf { it.isEmpty() || Regex("[a-zA-Z]{2,3}(?:-[a-zA-Z]{2,4})?").matches(it) } ?: ""
     }

@@ -124,7 +124,7 @@ internal class SettingsScreen(private val a: MainActivity) : NativeScreen {
                 heading("Data on this TV")
                 page.add(a.action("Refresh content") { m.refreshContent(); localStatus = "Movies and shows will reload when you return to Search."; update() }); page.gap(8)
                 page.add(a.action("Clear watch history") { a.confirm("Clear watch history? Saved titles and profiles will remain.", "Confirm reset") { m.clearHistory(); localStatus = "Watch history cleared."; update() } }); page.gap(8)
-                page.add(a.action("Reset playback and appearance") { a.confirm("Reset playback and appearance? Profiles and history will remain.", "Confirm reset") { m.updatePreferences(Preferences(defaultProfileId = m.preferences.defaultProfileId)); localStatus = "Playback and appearance reset."; update() } }); page.gap(8)
+                page.add(a.action("Reset playback and appearance") { a.confirm("Reset playback and appearance? Profiles and history will remain.", "Confirm reset") { m.updatePreferences(Preferences()); localStatus = "Playback and appearance reset."; update() } }); page.gap(8)
                 page.add(a.action("Reset provider storage") { a.confirm("Delete all profiles, credentials and channel favorites?", "Confirm reset") { m.resetProviders(); localStatus = if (m.error == null) "IPTV profiles removed." else ""; update() } }); page.gap(18)
                 heading("About")
                 val version = runCatching { @Suppress("DEPRECATION") a.packageManager.getPackageInfo(a.packageName, 0).versionName }.getOrNull().orEmpty()

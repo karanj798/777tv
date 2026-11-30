@@ -13,9 +13,9 @@ class ProvisionProfileTest:NativeTestBase(){
         try{
             val p=privatePortal(input).let{raw->raw.copy(id=ui{a.model.providers.firstOrNull{it.url==raw.url&&it.mac==raw.mac}?.id}?:UUID.randomUUID().toString())}
             val config=JSONObject(input.readText())
-            ui{a.model.saveProvider(p);a.model.makeDefaultProfile(p.id);a.model.top(Section.LIVE)}
+            ui{a.model.saveProvider(p);a.model.top(Section.LIVE)}
             await(60000){ui{!a.model.busy}}
-            assertNull(ui{a.model.error});assertEquals(p,ui{Store(a).providers().getOrThrow().first{it.id==p.id}});assertEquals(p.id,ui{Store(a).preferences().defaultProfileId});assertTrue(ui{a.model.channels.isNotEmpty()})
+            assertNull(ui{a.model.error});assertEquals(p,ui{Store(a).providers().getOrThrow().first{it.id==p.id}});assertEquals(p.id,ui{a.model.currentProfile?.id});assertTrue(ui{a.model.channels.isNotEmpty()})
             File(dir,"profile-setup-result.json").writeText(JSONObject().put("success",true).put("profile",p.name).put("channelCount",ui{a.model.channels.size}).put("default",true).toString(2))
         }finally{input.delete()}
     }

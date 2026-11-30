@@ -51,7 +51,7 @@ internal fun addonRecovery(m:FleetModel,capabilities:BrowseAddonCapabilities,ava
     else -> null
 }
 
-internal data class ProfileRow(val provider:Provider,val default:Boolean)
+internal data class ProfileRow(val provider:Provider,val current:Boolean)
 
 internal class ProfilesScreen(private val a:MainActivity):NativeScreen {
     private val m=a.model
@@ -70,12 +70,11 @@ internal class ProfilesScreen(private val a:MainActivity):NativeScreen {
         view.add(a.row().apply {
             addView(a.text("IPTV profiles",25f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
             add(add,width=-2)
-        });view.gap(8);view.add(a.text("Your default profile opens with Live TV.",13f,MUTED));view.gap(18)
+        });view.gap(8);view.add(a.text("Your current profile opens with Live TV.",13f,MUTED));view.gap(18)
         view.add(empty);list.adapter=adapter;view.addView(list,LinearLayout.LayoutParams(-1,0,1f))
     }
     private fun options(p:Provider) {
         val actions=ArrayList<Pair<String,()->Unit>>()
-        if(p.kind=="stalker" && p.id!=m.defaultProfile?.id)actions+="Set as default" to { m.makeDefaultProfile(p.id) }
         actions+="Edit profile" to { m.open(Route.EditProvider(p)) }
         actions+="Delete profile" to { a.confirm("Delete "+p.name+" and its saved credentials?","Delete profile") { m.removeProvider(p.id) } }
         a.showActions(p.name,actions)
@@ -86,12 +85,12 @@ internal class ProfilesScreen(private val a:MainActivity):NativeScreen {
         empty.visibility=if(m.providers.isEmpty() || broken)View.VISIBLE else View.GONE
         repair.visibility=if(broken)View.VISIBLE else View.GONE
         emptyText.text=if(broken)"Saved profiles could not be opened. Reset provider storage in Settings → Data & storage." else "Add a Stalker portal using its URL and registered MAC address."
-        adapter.submitList(m.providers.map { ProfileRow(it,it.id==m.defaultProfile?.id) }) {
+        adapter.submitList(m.providers.map { ProfileRow(it,it.id==m.currentProfile?.id) }) {
             restored?.let { list.layoutManager?.onRestoreInstanceState(it);restored=null }
         }
     }
     override fun focusTarget():View? = if(m.providerStorageError)repair else if(m.providers.isEmpty())add else {
-        val preferred=m.defaultProfile?.id
+        val preferred=m.currentProfile?.id
         (0 until list.childCount).map { list.getChildAt(it) as ProfileCard }.firstOrNull { it.profileId==preferred }?.primary
             ?: (list.getChildAt(0) as? ProfileCard)?.primary
     }
@@ -128,7 +127,7 @@ private class ProfileCard(a:MainActivity,open:(Provider)->Unit,options:(Provider
     fun bind(row:ProfileRow) {
         provider=row.provider;profileId=row.provider.id;name.text=row.provider.name
         primary.tag="profile:$profileId";primary.contentDescription=row.provider.name
-        subtitle.text=if(row.default)"Default profile" else if(row.provider.kind!="stalker")"Setup required" else ""
+        subtitle.text=if(row.current)"Current profile" else if(row.provider.kind!="stalker")"Setup required" else ""
         subtitle.visibility=if(subtitle.text.isEmpty())View.GONE else View.VISIBLE
         more.contentDescription="Options for "+row.provider.name;more.tag="profile-options:$profileId"
     }
