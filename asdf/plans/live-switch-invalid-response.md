@@ -95,4 +95,23 @@ v0.14.1-dev3 release asset is replaced.
 
 ## Outcome
 
-(filled in on merge)
+Shipped: merge 319d7ad (feature commits 2cce3f4 plan, e2ccf0c
+implementation, 886aea1 review fixes), built on main containing the CC
+icon centering fix (merge e88ee08), so the delivered APK carries both.
+classifyBareBody now accepts the two portal phrases as case-insensitive
+substrings after its whole-body and HTML checks; the js-envelope
+string check is widened the same way (proven by fixtures that hide the
+phrases behind JSON escapes, so only the decoded-envelope check can
+classify them); both invalid-response fall-throughs append a sanitized
+120-char snippet of the reply (" Reply begins: "…"", control/C1 chars
+as '·', whitespace collapsed, no split surrogate at the cap).
+@code-reviewer CHANGES REQUESTED on the first round (the envelope
+fixture was shadowed by the bare-body check) → fixed → APPROVE;
+@security-reviewer PASS (handshake replies structurally cannot reach
+the snippet branches; widening is fail-closed under the existing
+single-re-auth bound). Tests: StalkerSessionTest 31/31 (8 new cases:
+warning-prefix create_link heal, trailing-junk denial, escaped
+envelope auth + denial, junk-body snippet, no-js snippet, 120-char
+cap, HTML-with-auth-words ordering); full pure-JVM suite 259 pass /
+46 failures, failure set diff-verified identical to the environmental
+baseline. APK GATE: PASS; v0.14.1-dev3 asset replaced.
