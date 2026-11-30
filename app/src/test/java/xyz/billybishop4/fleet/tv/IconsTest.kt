@@ -56,6 +56,31 @@ class IconsTest {
         assertTrue(ten != thirty)
     }
 
+    @Test fun `skip numerals draw exactly the configured digits`() {
+        // Stroke-segment counts per digit glyph: 0→1, 1→2, 3→1, 5→1.
+        // The numeral in the icon must be the value asked for — never a
+        // silently truncated one.
+        fun segments(value: Int) = AppIcons.digitsPathData(value, 9f, 13f, 0.72f).count { it == 'M' }
+        assertEquals(1, segments(5))
+        assertEquals(3, segments(10))
+        assertEquals(3, segments(15))
+        assertEquals(2, segments(30))
+        // Each supported value produces distinct path data.
+        val all = listOf(5, 10, 15, 30).map { AppIcons.digitsPathData(it, 9f, 13f, 0.72f) }
+        assertEquals(all.size, all.toSet().size)
+    }
+
+    @Test fun `skip numerals refuse digits without glyphs instead of lying`() {
+        for (value in listOf(20, 25, 7)) {
+            try {
+                AppIcons.digitsPathData(value, 9f, 13f, 0.72f)
+                org.junit.Assert.fail("digitsPathData($value) should have thrown")
+            } catch (expected: IllegalArgumentException) {
+                // Expected: an icon must never draw the wrong numeral.
+            }
+        }
+    }
+
     /**
      * Source-level guard, run when the repo tree is locatable from the
      * working directory (the pure-JVM runner runs from the repo root;
@@ -72,6 +97,25 @@ class IconsTest {
                 assertFalse("${file.name} still uses the $glyph glyph", text.contains(glyph))
             }
             assertFalse("${file.name} still references ControlIcon", text.contains("ControlIcon"))
+        }
+    }
+
+    /**
+     * The same glyph ban over the instrumentation tests: they match UI
+     * text/contentDescription by exact equality, so a stale glyph
+     * label there is a device-test failure, not just cosmetics (this
+     * is how the "★ Favorites" labels slipped past the main-only scan).
+     */
+    @Test fun `no glyph icons remain in the androidTest sources`() {
+        val root = listOf(File("app/src/androidTest/java"), File("src/androidTest/java"))
+            .firstOrNull { File(it, "xyz/billybishop4/fleet/tv/NativeTestBase.kt").exists() } ?: return
+        val sources = File(root, "xyz/billybishop4/fleet/tv").listFiles { f -> f.extension == "kt" }.orEmpty()
+        assertTrue(sources.isNotEmpty())
+        for (file in sources) {
+            val text = file.readText()
+            for (glyph in listOf("★", "✓", "›")) {
+                assertFalse("${file.name} still uses the $glyph glyph", text.contains(glyph))
+            }
         }
     }
 }

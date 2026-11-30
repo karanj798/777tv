@@ -359,7 +359,12 @@ internal class NativePlayback(private val a: MainActivity, private val m: FleetM
             if(event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0)showPictureControls()
             return true
         }
-        return controls?.dispatchKey(event)?:false
+        controls?.let { return it.dispatchKey(event) }
+        // No controls attached (post-detach/pre-attach window): Live
+        // seek/nav keys stay consumed-inert, as before the unification,
+        // instead of falling through to the activity.
+        if(event.keyCode in listOf(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,KeyEvent.KEYCODE_MEDIA_REWIND,KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD,KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD,KeyEvent.KEYCODE_MEDIA_NEXT,KeyEvent.KEYCODE_MEDIA_PREVIOUS,KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER))return true
+        return false
     }
     fun dismissControls():Boolean = controls?.dismiss()==true
 }

@@ -111,6 +111,8 @@ internal class PlayerControls(
     private var shownPlayMode: Boolean? = null
     private var clockSecond = Long.MIN_VALUE
     private var reportedInset = 0
+    private var bottomRow: List<View> = emptyList()
+    private var chainSeekable: Boolean? = null
     private val insetLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> publishInset() }
     private val ticker = object : Runnable {
         override fun run() {
@@ -189,12 +191,9 @@ internal class PlayerControls(
         })
         val upTarget = if (live) play.id else bar.id
         bar.nextFocusUpId = bar.id; bar.nextFocusDownId = play.id
-        val bottom = listOf(play, rewind, forward, subtitlesButton, audioButton, options)
-        bottom.forEachIndexed { index, button ->
-            button.nextFocusLeftId = bottom[(index - 1).coerceAtLeast(0)].id
-            button.nextFocusRightId = bottom[(index + 1).coerceAtMost(bottom.lastIndex)].id
-            button.nextFocusUpId = upTarget; button.nextFocusDownId = button.id
-        }
+        bottomRow = listOf(play, rewind, forward, subtitlesButton, audioButton, options)
+        bottomRow.forEach { button -> button.nextFocusUpId = upTarget; button.nextFocusDownId = button.id }
+        rebuildFocusChain()
         view.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         view.addOnLayoutChangeListener(insetLayout); panel.addOnLayoutChangeListener(insetLayout)
         view.setOnClickListener { dismiss() }
@@ -288,6 +287,32 @@ internal class PlayerControls(
             (view.height - panel.top).coerceIn(0, view.height) else 0
         if (inset != reportedInset) { reportedInset = inset; controlsInset(inset) }
     }
+    /**
+     * The bottom row's explicit left/right chain must only ever route
+     * through buttons that can take focus right now. On Live the skip
+     * buttons are permanently disabled (LivePlayer strips seek), so a
+     * static chain through them strands D-pad focus at the play button
+     * and the subtitles/audio/options buttons become unreachable.
+     * Rebuilt whenever seekability flips.
+     */
+    private fun rebuildFocusChain() {
+        val seekable = rewind.isEnabled && forward.isEnabled
+        if (chainSeekable == seekable) return
+        chainSeekable = seekable
+        val enabled = bottomRow.filter { it.isEnabled }
+        if (enabled.isEmpty()) return
+        enabled.forEachIndexed { index, button ->
+            button.nextFocusLeftId = enabled[(index - 1).coerceAtLeast(0)].id
+            button.nextFocusRightId = enabled[(index + 1).coerceAtMost(enabled.lastIndex)].id
+        }
+        // Disabled buttons are never a focus path: point them at the
+        // nearest enabled neighbour so any stray focus search escapes.
+        bottomRow.filter { !it.isEnabled }.forEach { button ->
+            val at = bottomRow.indexOf(button)
+            val next = bottomRow.drop(at + 1).firstOrNull { it.isEnabled } ?: bottomRow.take(at).lastOrNull { it.isEnabled } ?: button
+            button.nextFocusLeftId = next.id; button.nextFocusRightId = next.id
+        }
+    }
     private fun interacted() { interactedAt = SystemClock.uptimeMillis(); scheduleHide() }
     private fun startTicker() { main.removeCallbacks(ticker); main.post(ticker) }
     private fun mayHide() = player.playWhenReady && player.playbackState != Player.STATE_ENDED && touchPosition == null && !loadingTracks && dialog?.isShowing != true && view.hasWindowFocus()
@@ -363,6 +388,7 @@ internal class PlayerControls(
             }
         }
         val seekable = canSeek(); rewind.isEnabled = seekable; forward.isEnabled = seekable
+        rebuildFocusChain()
         rewind.alpha = if (seekable) 1f else .4f; forward.alpha = rewind.alpha
         if (clockSecond != now / 1000) { clockSecond = now / 1000; clock.text = clockText(now) }
         val ended = player.playbackState == Player.STATE_ENDED

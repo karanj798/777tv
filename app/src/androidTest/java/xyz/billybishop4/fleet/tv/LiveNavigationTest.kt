@@ -51,9 +51,9 @@ class LiveNavigationTest : NativeTestBase() {
         assertNull(find("Refresh channels")); assertNull(find("Manage IPTV profiles")); assertNull(find("Edit categories"))
         assertNotNull(ui { a.window.decorView.findTag("groups")!!.findTag("category:favorites") })
         ui { a.window.decorView.findTag("channel:1")!!.performLongClick() }
-        remote("★ Favorites"); count(1)
+        remote("Favorites"); count(1)
         await { ui { a.window.decorView.findTag("channel:1")!!.hasFocus() && a.model.onlyFavoriteChannels } }
-        remote("★ Favorites only"); count(1)
+        remote("Favorites only"); count(1)
         await { ui { a.window.decorView.findTag("channel:1")!!.hasFocus() && a.model.onlyFavoriteChannels } }
         remote("All channels"); count(2)
         assertFalse(ui { a.model.onlyFavoriteChannels })
@@ -132,7 +132,7 @@ class LiveNavigationTest : NativeTestBase() {
             if(favoriteKey(profile.id,channel) !in a.model.favorites)a.model.toggleFavorite(profile,channel)
             a.model.setCategoryVisible(profile.id,"News",false)
         }
-        remote("★ Favorites");count(0)
+        remote("Favorites");count(0)
         await { find("Favorites are hidden")!=null };assertNull(find("No favorites yet"))
         remote("Edit categories")
         await { device.findObject(By.clazz("android.widget.CheckedTextView").text("News"))!=null }

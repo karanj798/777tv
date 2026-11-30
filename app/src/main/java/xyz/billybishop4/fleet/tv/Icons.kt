@@ -34,7 +34,7 @@ internal object AppIcons {
         "<path android:fillColor=\"$FILL\"${if (fillType != null) " android:fillType=\"$fillType\"" else ""} android:pathData=\"$pathData\"/>"
 
     private fun strokePath(pathData: String, width: Float) =
-        "<path android:fillColor=\"@android:color/transparent\" android:strokeColor=\"$FILL\" android:strokeWidth=\"$width\" android:strokeLineCap=\"round\" android:strokeLineJoin=\"round\" android:pathData=\"$pathData\"/>"
+        "<path android:fillColor=\"#00000000\" android:strokeColor=\"$FILL\" android:strokeWidth=\"$width\" android:strokeLineCap=\"round\" android:strokeLineJoin=\"round\" android:pathData=\"$pathData\"/>"
 
     /**
      * Stroke-digit path data for a number in a 3×5 unit box per digit,
@@ -52,8 +52,12 @@ internal object AppIcons {
         fun fmt(v: Float) = if (v == v.toLong().toFloat()) v.toLong().toString() else "%.2f".format(java.util.Locale.US, v).trimEnd('0').trimEnd('.')
         val out = StringBuilder()
         value.toString().forEachIndexed { index, ch ->
+            // A numeral must never silently lose a digit: only values
+            // whose digits all have glyphs may be drawn (the seek
+            // preference whitelists 5/10/15/30; anything else is a bug).
+            val glyph = requireNotNull(digits[ch]) { "no skip-icon digit glyph for '$ch' in $value" }
             val dx = x0 + index * 3.7f * scale
-            for (line in digits[ch].orEmpty()) {
+            for (line in glyph) {
                 line.forEachIndexed { i, (px, py) ->
                     out.append(if (i == 0) "M" else "L").append(fmt(dx + px * scale)).append(',').append(fmt(y0 + py * scale)).append(' ')
                 }
