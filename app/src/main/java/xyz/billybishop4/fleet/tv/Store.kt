@@ -50,11 +50,11 @@ class Store(context: Context) : ActiveAccountStore {
     }
     override fun usage(): Map<String, AccountUsage> = runCatching {
         val data = JSONObject(prefs.getString("account-usage", "{}")!!)
-        data.keys().asSequence().mapNotNull { id -> data.optJSONObject(id)?.let { id to AccountUsage(it.optLong("count", 0), it.optLong("lastUsed", 0)) } }.toMap()
+        data.keys().asSequence().mapNotNull { id -> data.optJSONObject(id)?.let { id to AccountUsage(it.optLong("count", 0), it.optLong("lastUsed", 0), it.optLong("lastFailed", 0)) } }.toMap()
     }.getOrDefault(emptyMap())
     override fun setUsage(value: Map<String, AccountUsage>) {
         val data = JSONObject()
-        value.forEach { (id, usage) -> data.put(id, JSONObject().put("count", usage.count).put("lastUsed", usage.lastUsedMs)) }
+        value.forEach { (id, usage) -> data.put(id, JSONObject().put("count", usage.count).put("lastUsed", usage.lastUsedMs).put("lastFailed", usage.lastFailureMs)) }
         prefs.edit().putString("account-usage", data.toString()).apply()
     }
     fun clearHistory() { prefs.edit().remove("progress").apply();progressSource=null;progressEntries=emptyList(); readWarning = null }

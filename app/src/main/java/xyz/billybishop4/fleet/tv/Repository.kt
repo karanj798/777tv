@@ -78,18 +78,30 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
     suspend fun streams(title: Title, episode: Episode?): List<Stream> = client.streams(title, episode)
     fun artwork(url: String): String = url.takeIf(::isHttp).orEmpty()
 
+    /** The serving provider of the most recent failover switch, held until the UI consumes it via [consumeAccountSwitch]. */
+    private val switchLock = Any()
+    private var pendingSwitch: Provider? = null
+    /** Returns and clears the recorded failover switch, or null when no switch is pending. */
+    fun consumeAccountSwitch(): Provider? = synchronized(switchLock) { val p = pendingSwitch; pendingSwitch = null; p }
+    /** The account that actually serves operations for [requested]: its host group's active account, or [requested] itself when grouping is off. */
+    fun activeAccountFor(requested: Provider): Provider = accounts?.activeFor(stalkerProviders(), requested) ?: requested
     /**
      * Runs one Stalker operation against the host group's active account,
-     * failing over to the remaining same-host siblings in LFU order when
-     * — and only when — an account fails with an auth-class signal
-     * ([PortalDeniedException] or [PortalAuthFailedException]). The first
-     * success is credited to the serving account, which becomes the
-     * recorded active; if every candidate auth-fails, a denial (the more
-     * informative error) outranks an authorization failure. Every other
-     * failure — rate limits, network errors, invalid responses —
-     * propagates immediately with no sibling attempted. With no account
-     * grouping configured the operation runs against [requested] exactly
-     * as before.
+     * failing over to the remaining same-host siblings in selection order
+     * when — and only when — an account fails with an auth-class signal
+     * ([PortalDeniedException] or [PortalAuthFailedException]). A failed
+     * candidate's failure timestamp is recorded (starting its cooldown)
+     * before the next sibling is tried; the serving account becomes the
+     * recorded active, and a serve by anyone but the first attempt is
+     * recorded as a switch event for the UI. Usage is NOT credited here:
+     * each fetch worker credits the serving account at the exact point
+     * its portal answer succeeds, so cache hits never count. If every
+     * candidate auth-fails, a denial (the more informative error)
+     * outranks an authorization failure. Every other failure — rate
+     * limits, network errors, invalid responses — propagates
+     * immediately with no sibling attempted. With no account grouping
+     * configured the operation runs against [requested] exactly as
+     * before.
      */
     private suspend fun <T> stalkerOp(requested: Provider, op: suspend (Provider) -> T): T {
         val acc = accounts ?: return op(requested)
@@ -99,17 +111,17 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         val recordedActiveId = acc.recordedActiveId(all, requested)
         var denial: PortalDeniedException? = null
         var authFailure: PortalAuthFailedException? = null
-        for (candidate in attempts) {
+        for ((index, candidate) in attempts.withIndex()) {
             try {
                 val result = op(candidate)
-                acc.noteServed(candidate)
                 // A one-account host gains no active-provider entry from
                 // ordinary operations; the record only matters when a
                 // sibling could be picked instead.
                 if (attempts.size > 1 && candidate.id != recordedActiveId) acc.markActive(candidate)
+                if (index > 0) synchronized(switchLock) { pendingSwitch = candidate }
                 return result
-            } catch (e: PortalDeniedException) { denial = e }
-            catch (e: PortalAuthFailedException) { authFailure = e }
+            } catch (e: PortalDeniedException) { acc.noteAuthFailure(candidate); denial = e }
+            catch (e: PortalAuthFailedException) { acc.noteAuthFailure(candidate); authFailure = e }
         }
         throw denial ?: authFailure ?: error("No account attempted")
     }
@@ -125,10 +137,18 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
      */
     suspend fun channels(provider: Provider, forceRefresh: Boolean = false): List<Channel> =
         stalkerOp(provider) { fetchChannels(it, forceRefresh) }
-    private suspend fun fetchChannels(provider: Provider, forceRefresh: Boolean = false): List<Channel> = withContext(Dispatchers.Default) {
+    /**
+     * The live-fetch path credits the serving account once the catalog
+     * answer succeeds ([countServe]); the disk-cache return path counts
+     * nothing — nothing was established. [liveWatch]'s refresh path
+     * passes countServe = false: its catalog re-resolve is part of the
+     * watch's own establishment, which the watch answer credits.
+     */
+    private suspend fun fetchChannels(provider: Provider, forceRefresh: Boolean = false, countServe: Boolean = true): List<Channel> = withContext(Dispatchers.Default) {
         val cache = stalkerCatalogCache
         if (cache != null && !forceRefresh) runCatching { cache.read(provider) }.getOrNull()?.let { return@withContext it.channels }
         val catalog = stalker.catalog(provider)
+        if (countServe) accounts?.noteServed(provider)
         if (cache != null) runCatching { cache.write(provider, catalog) }
         catalog.channels
     }
@@ -146,11 +166,17 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
     suspend fun liveWatch(p: Provider, c: Channel, refresh: Boolean = false): Watch =
         stalkerOp(p) { fetchLiveWatch(it, c, refresh) }
     private suspend fun fetchLiveWatch(p: Provider, c: Channel, refresh: Boolean = false): Watch = withContext(Dispatchers.Default) {
-        if (!refresh) return@withContext stalker.watch(p, c)
-        val resolved = fetchChannels(p).find { it.id == c.id }
-            ?: fetchChannels(p, forceRefresh = true).find { it.id == c.id }
+        if (!refresh) {
+            val watch = stalker.watch(p, c)
+            accounts?.noteServed(p)
+            return@withContext watch
+        }
+        val resolved = fetchChannels(p, countServe = false).find { it.id == c.id }
+            ?: fetchChannels(p, forceRefresh = true, countServe = false).find { it.id == c.id }
             ?: throw UserMessage("This channel is no longer in the portal. Refresh the channels.")
-        stalker.watch(p, resolved)
+        val watch = stalker.watch(p, resolved)
+        accounts?.noteServed(p)
+        watch
     }
     /**
      * Portal VOD browsing, cached in memory for this session only; VOD pages
@@ -164,6 +190,7 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         val (cached, epoch) = synchronized(cacheLock) { vodCategoryCache[key] to cacheEpoch }
         if (cached != null) return cached
         val result = withContext(Dispatchers.Default) { stalker.vodCategories(p) }
+        accounts?.noteServed(p)
         remember(vodCategoryCache, key, result, 8, epoch)
         return result
     }
@@ -181,6 +208,7 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         val (cached, epoch) = synchronized(cacheLock) { vodPageCache[key] to cacheEpoch }
         if (cached != null) return cached
         val result = withContext(Dispatchers.Default) { stalker.vodList(p, categoryId, genreId, page, search) }
+        accounts?.noteServed(p)
         remember(vodPageCache, key, result, 64, epoch)
         return result
     }
@@ -192,17 +220,24 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
         val (cached, epoch) = synchronized(cacheLock) { vodDrillPageCache[key] to cacheEpoch }
         if (cached != null) return cached
         val result = withContext(Dispatchers.Default) { stalker.vodSeriesDetailPage(p, categoryId, genreId, movieId, seasonId, episodeId, page) }
+        accounts?.noteServed(p)
         remember(vodDrillPageCache, key, result, 64, epoch)
         return result
     }
     suspend fun vodWatch(p: Provider, movie: VodMovie, episode: Int = 0): Watch =
-        stalkerOp(p) { candidate -> withContext(Dispatchers.Default) { stalker.vodWatch(candidate, movie, episode) } }
+        stalkerOp(p) { fetchVodWatch(it, movie, episode) }
+    private suspend fun fetchVodWatch(p: Provider, movie: VodMovie, episode: Int = 0): Watch {
+        val watch = withContext(Dispatchers.Default) { stalker.vodWatch(p, movie, episode) }
+        accounts?.noteServed(p)
+        return watch
+    }
     suspend fun guide(p: Provider, c: Channel): List<GuideProgram> = stalkerOp(p) { fetchGuide(it, c) }
     private suspend fun fetchGuide(p: Provider, c: Channel): List<GuideProgram> {
         val key = "${p.hashCode()}/${c.id}"
         val (cached, epoch) = synchronized(cacheLock) { guideCache[key] to cacheEpoch }
         cached?.takeIf { System.currentTimeMillis() - it.first < 300000 }?.let { return it.second }
         val result = withContext(Dispatchers.Default) { stalker.guide(p, c) }
+        accounts?.noteServed(p)
         remember(guideCache, key, System.currentTimeMillis() to result, 24, epoch)
         return result
     }
