@@ -29,7 +29,7 @@ class Store(context: Context) : ActiveAccountStore {
      * the one-time active-account seeding still needs the value the
      * previous build stored. Blank when none was ever set.
      */
-    fun legacyDefaultProfileId(): String = runCatching { JSONObject(prefs.getString("preferences", "{}")!!).optString("defaultProfileId") }.getOrDefault("")
+    fun legacyDefaultProfileId(): String = runCatching { JSONObject(prefs.getString("preferences", "{}")!!).optString("defaultProfileId").take(256) }.getOrDefault("")
     /** The app's current profile: the last explicitly opened or currently serving provider, persisted so a restart resumes on it. Managed state, not a user preference — there is no default-profile designation anymore. */
     fun currentProfileId(): String = prefs.getString("current-profile-id", "")!!
     fun currentProfileId(value: String) { prefs.edit().putString("current-profile-id", value).apply() }
