@@ -19,7 +19,10 @@ class StalkerAccountsTest {
         override fun setUsage(value: Map<String, AccountUsage>) { usageMap = value }
     }
 
-    private fun provider(id: String, url: String) = Provider(id, id, url, mac = "00:1A:79:00:00:01")
+    // Each fixture account carries its own MAC (as real same-host
+    // accounts do); grouping tests that need a shared MAC pass one
+    // explicitly.
+    private fun provider(id: String, url: String, mac: String = "00:1A:79:00:00:0${id.first()}") = Provider(id, id, url, mac = mac)
 
     private fun accounts(store: AccountsMemoryStore, now: () -> Long = { 1_000L }) = StalkerAccounts(store, nowMs = now)
 
@@ -137,6 +140,124 @@ class StalkerAccountsTest {
         store.active = mapOf("http://portal.example:80" to "gone")
         store.usageMap = mapOf("a" to AccountUsage(7, 100), "b" to AccountUsage(1, 100))
         assertEquals("b", accounts(store).activeFor(listOf(a, b), a).id)
+    }
+
+    // ---- Cooldown (round 2) ----
+
+    private val hourMs = 60L * 60 * 1000
+
+    @Test fun `an account that failed an hour ago is skipped at the cold start pick even when least used`() {
+        val store = AccountsMemoryStore()
+        val now = 100 * hourMs
+        val a = provider("a", "http://portal.example/c/")
+        val b = provider("b", "http://portal.example/c/")
+        // a is the least used but failed 1h ago (cooling); b is the most used and healthy.
+        store.usageMap = mapOf("a" to AccountUsage(0, 0, now - hourMs), "b" to AccountUsage(10, 500))
+        val accounts = accounts(store, now = { now })
+        assertEquals(listOf("b", "a"), accounts.selectionOrder(listOf(a, b)).map { it.id })
+        accounts.rotateForColdStart(listOf(a, b))
+        assertEquals("b", store.active["http://portal.example:80"])
+    }
+
+    @Test fun `a failure thirteen hours old is eligible again`() {
+        val store = AccountsMemoryStore()
+        val now = 100 * hourMs
+        val a = provider("a", "http://portal.example/c/")
+        val b = provider("b", "http://portal.example/c/")
+        store.usageMap = mapOf("a" to AccountUsage(0, 0, now - 13 * hourMs), "b" to AccountUsage(10, 500))
+        val accounts = accounts(store, now = { now })
+        assertEquals(listOf("a", "b"), accounts.selectionOrder(listOf(a, b)).map { it.id })
+        accounts.rotateForColdStart(listOf(a, b))
+        assertEquals("a", store.active["http://portal.example:80"])
+    }
+
+    @Test fun `when every sibling is cooling the lfu head is still picked`() {
+        val store = AccountsMemoryStore()
+        val now = 100 * hourMs
+        val a = provider("a", "http://portal.example/c/")
+        val b = provider("b", "http://portal.example/c/")
+        store.usageMap = mapOf("a" to AccountUsage(5, 100, now - hourMs), "b" to AccountUsage(2, 100, now - 2 * hourMs))
+        val accounts = accounts(store, now = { now })
+        assertEquals(listOf("b", "a"), accounts.selectionOrder(listOf(a, b)).map { it.id })
+        accounts.rotateForColdStart(listOf(a, b))
+        assertEquals("b", store.active["http://portal.example:80"])
+        // The no-recorded-active fallback is the same selection-order head.
+        store.active = emptyMap()
+        assertEquals("b", accounts.activeFor(listOf(a, b), a).id)
+    }
+
+    @Test fun `failover order places a cooling sibling after the healthy ones`() {
+        val store = AccountsMemoryStore()
+        val now = 100 * hourMs
+        val a = provider("a", "http://portal.example/c/")
+        val b = provider("b", "http://portal.example/c/")
+        val c = provider("c", "http://portal.example/c/")
+        store.active = mapOf("http://portal.example:80" to "a")
+        // b is the least used but cooling; c is healthy and most used.
+        store.usageMap = mapOf("a" to AccountUsage(1, 100), "b" to AccountUsage(0, 0, now - hourMs), "c" to AccountUsage(9, 100))
+        assertEquals(listOf("a", "c", "b"), accounts(store, now = { now }).failoverOrder(listOf(a, b, c), a).map { it.id })
+    }
+
+    @Test fun `noteAuthFailure stamps the failure and noteServed clears it`() {
+        val store = AccountsMemoryStore()
+        val a = provider("a", "http://portal.example/c/")
+        val accounts = accounts(store, now = { 7_000L })
+        // No prior entry: a zero-count record is created with only the timestamp set.
+        accounts.noteAuthFailure(a)
+        assertEquals(AccountUsage(0, 0, 7_000L), store.usageMap["a"])
+        accounts.noteServed(a)
+        assertEquals(AccountUsage(1, 7_000L, 0L), store.usageMap["a"])
+    }
+
+    // ---- Duplicate validation (round 2) ----
+
+    @Test fun `duplicate account conflicts on same host and mac with a different id`() {
+        val existing = provider("a", "http://portal.example/c/", mac = "00:1A:79:00:00:01")
+        val candidate = provider("b", "http://portal.example/stalker_portal/c/", mac = "00:1A:79:00:00:01")
+        assertEquals("a", duplicateAccount(listOf(existing), candidate)?.id)
+    }
+
+    @Test fun `mac spellings colon dash and bare all conflict with each other`() {
+        val spellings = listOf("00:1A:79:00:00:01", "00-1a-79-00-00-01", "001A79000001")
+        for (existingMac in spellings) for (candidateMac in spellings) {
+            val existing = provider("a", "http://portal.example/c/", mac = existingMac)
+            val candidate = provider("b", "http://portal.example/c/", mac = candidateMac)
+            assertEquals("a", duplicateAccount(listOf(existing), candidate)?.id)
+        }
+        assertEquals("001A79000001", normalizedMac("00-1a-79-00-00-01"))
+    }
+
+    @Test fun `editing a profile keeping its own host and mac passes`() {
+        val existing = provider("a", "http://portal.example/c/", mac = "00:1A:79:00:00:01")
+        val edited = existing.copy(name = "Renamed")
+        assertNull(duplicateAccount(listOf(existing), edited))
+    }
+
+    @Test fun `editing into another profiles host and mac conflicts with it`() {
+        val a = provider("a", "http://portal.example/c/", mac = "00:1A:79:00:00:01")
+        val b = provider("b", "http://other.example/c/", mac = "00:1A:79:00:00:02")
+        val editedB = b.copy(url = a.url, mac = a.mac)
+        assertEquals("a", duplicateAccount(listOf(a, b), editedB)?.id)
+    }
+
+    @Test fun `same host different mac and same mac different host both pass`() {
+        val a = provider("a", "http://portal.example/c/", mac = "00:1A:79:00:00:01")
+        val sameHost = provider("b", "http://portal.example/c/", mac = "00:1A:79:00:00:02")
+        assertNull(duplicateAccount(listOf(a), sameHost))
+        val sameMac = provider("c", "http://other.example/c/", mac = "00:1A:79:00:00:01")
+        assertNull(duplicateAccount(listOf(a), sameMac))
+    }
+
+    @Test fun `grouping drops a legacy twin mac keeping the first in stored order`() {
+        val store = AccountsMemoryStore()
+        val a = provider("a", "http://portal.example/c/", mac = "00:1A:79:00:00:01")
+        val twin = provider("t", "http://portal.example/c/", mac = "001a79000001")
+        val b = provider("b", "http://portal.example/c/", mac = "00:1A:79:00:00:02")
+        val accounts = accounts(store)
+        val all = listOf(a, twin, b)
+        assertEquals(listOf(listOf("a", "b")), accounts.groups(all).map { group -> group.map { it.id } })
+        assertEquals(listOf("a", "b"), accounts.groupFor(all, a).map { it.id })
+        assertEquals(listOf("a", "b"), accounts.failoverOrder(all, a).map { it.id })
     }
 
     @Test fun `noteServed increments only the serving profile and refreshes its lastUsed`() {

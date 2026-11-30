@@ -2,9 +2,11 @@ package xyz.billybishop4.fleet.tv
 
 import java.io.IOException
 import java.net.URLDecoder
+import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -81,6 +83,9 @@ class StalkerAccountFailoverTest {
     private fun repository(portal: FakePortal, store: FailoverMemoryStore, providers: List<Provider>): Repository =
         Repository(emptyList(), http = portal, stalkerProviders = { providers }, accounts = StalkerAccounts(store))
 
+    private fun repository(portal: FakePortal, store: FailoverMemoryStore, providers: List<Provider>, cache: StalkerCatalogFileCache): Repository =
+        Repository(emptyList(), http = portal, stalkerCatalogCache = cache, stalkerProviders = { providers }, accounts = StalkerAccounts(store))
+
     private val macA = "00:1A:79:00:00:01"
     private val macB = "00:1A:79:00:00:02"
     private val macC = "00:1A:79:00:00:03"
@@ -99,7 +104,9 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.handshakes(macB))
         assertEquals("b", store.active["http://portal.example:80"])
         assertEquals(1L, store.usageMap["b"]?.count)
-        assertTrue(store.usageMap["a"] == null)
+        // Round 2: the failed account carries a zero-count entry with its failure stamped (cooldown), never a serve credit.
+        assertEquals(0L, store.usageMap["a"]?.count)
+        assertTrue((store.usageMap["a"]?.lastFailureMs ?: 0) > 0)
 
         // A later call stays on the sibling: no new handshake anywhere
         // (the sibling's session is reused, the dead account untouched).
@@ -238,7 +245,8 @@ class StalkerAccountFailoverTest {
         val repo = repository(portal, store, listOf(a, b))
 
         try { repo.channels(a); fail("Denied portal accepted") } catch (_: UserMessage) { }
-        assertTrue(store.usageMap.isEmpty())
+        // Round 2: failed accounts carry zero-count failure entries; no count rose for anyone.
+        assertTrue(store.usageMap.values.all { it.count == 0L })
     }
 
     @Test fun `the cold start pick sticks for the whole session even as its count passes a sibling`() = runBlocking {
@@ -290,7 +298,8 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.handshakes(macB))
         assertEquals("b", store.active["http://portal.example:80"])
         assertEquals(1L, store.usageMap["b"]?.count)
-        assertTrue(store.usageMap["a"] == null)
+        assertEquals(0L, store.usageMap["a"]?.count)
+        assertTrue((store.usageMap["a"]?.lastFailureMs ?: 0) > 0)
     }
 
     @Test fun `vodCategories fails over to the sibling when the primary is denied`() = runBlocking {
@@ -307,7 +316,52 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.handshakes(macB))
         assertEquals("b", store.active["http://portal.example:80"])
         assertEquals(1L, store.usageMap["b"]?.count)
-        assertTrue(store.usageMap["a"] == null)
+        assertEquals(0L, store.usageMap["a"]?.count)
+        assertTrue((store.usageMap["a"]?.lastFailureMs ?: 0) > 0)
+    }
+
+    @Test fun `channels answered from a fresh disk catalog cache counts no usage and makes no portal calls`() = runBlocking {
+        val portal = FakePortal()
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        val dir = Files.createTempDirectory("failover-cache-test").toFile()
+        try {
+            val cache = StalkerCatalogFileCache(dir)
+            // A fresh catalog pre-written for the primary, in the
+            // QueryOptimizationTest fixture style.
+            cache.write(a, StalkerCatalog(mapOf("1" to "News"),
+                listOf(Channel("10", "Chan", "", "News", "", command = "http://cdn.example/10.mpg", number = "1"))))
+            val repo = repository(portal, store, listOf(a, b), cache)
+
+            assertEquals(listOf("10"), repo.channels(a).map { it.id })
+            // Nothing was established: zero handshakes on any account…
+            assertEquals(0, portal.attempts(macA))
+            assertEquals(0, portal.attempts(macB))
+            // …and no usage increment for anyone.
+            assertTrue(store.usageMap.isEmpty())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun `a failover records a switch event naming the serving provider and consuming clears it`() = runBlocking {
+        val portal = FakePortal()
+        portal.modes[macA] = Mode.DENIED
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        val repo = repository(portal, store, listOf(a, b))
+
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertEquals("b", repo.consumeAccountSwitch()?.id)
+        assertNull(repo.consumeAccountSwitch())
+    }
+
+    @Test fun `a direct serve by the first attempt records no switch event`() = runBlocking {
+        val portal = FakePortal()
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        val repo = repository(portal, store, listOf(a, b))
+
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertNull(repo.consumeAccountSwitch())
     }
 
     @Test fun `probe is not wrapped and never attempts a sibling or counts usage`() = runBlocking {
