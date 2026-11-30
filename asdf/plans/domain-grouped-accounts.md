@@ -287,4 +287,31 @@ residual unknowns, converted to documented defaults instead of guesses:
 
 ## Outcome
 
-(filled in at ship)
+SHIPPED 2026-11-30, main @b17cbc2 (merge of feature/domain-grouped-accounts:
+plan @ecda871, implementation @a44861d, review fix round @2e92048, hostname
+scrub follow-up @f43584b). Failover spec amended (Amendment 4) to match.
+
+- **Reviews:** code review of @a44861d = CHANGES REQUESTED (B1 import abort,
+  B2 retained-hides wipe, M1–M3); security review = FAIL on one item (real
+  portal hostname in a test + this plan). Fix round @2e92048 addressed all;
+  delta re-reviews: code **APPROVE**, security **PASS**. The security
+  follow-up also scrubbed the same hostname from
+  `asdf/plans/portal-endpoint-discovery.md` (@f43584b); the remaining
+  `zkat-vclub.js` mentions in older plans are a local filename stem, not a
+  hostname.
+- **Tests:** full pure-JVM suite 302 run / 46 failures — the failure set is
+  byte-identical to the pre-existing environmental baseline
+  (MockWebServer/JVM-TCP). Targeted: StalkerAccountsTest 32/32,
+  StalkerAccountFailoverTest 29/29, StalkerSessionTest 31/31,
+  DomainGroupsTest 10/10, BulkImportTest 12/12, VodFavoritesTest 5/5.
+- **APK:** manual pipeline from merged main; class parity vs the previous
+  APK = 0 missing, exactly the 10 new feature classes added.
+  `~/workspace/verify-apk.sh` → **APK GATE: PASS**.
+  `~/workspace/777tv-0.14.1-dev.apk`, 6,477,504 bytes,
+  SHA-256 5c077259ba7f2c1dac2f4b67da83f1bafbf981a0fd698a6952f204a19a7432f3.
+  GitHub release v0.14.1-dev3 asset replaced and size-verified
+  (6,477,504 bytes, state uploaded); release notes appended.
+- **Behavioral gate:** Karan's TV check per the list above (the JVM harness
+  cannot reach the Android-bound FleetModel wiring — import loop, lazy VOD
+  migration trigger, wholesale map persistence — so items 1–4 on the TV
+  are the proof for those paths).
