@@ -22,10 +22,10 @@ import coil.memory.MemoryCache
 import coil.disk.DiskCache
 import java.io.File
 
-internal const val INK = 0xFF080808.toInt()
-internal const val PANEL = 0xFF171717.toInt()
-internal const val RAISED = 0xFF29292C.toInt()
-internal const val MUTED = 0xFFAAAAAF.toInt()
+internal val INK: Int get() = ThemeState.current.background
+internal val PANEL: Int get() = ThemeState.current.panel
+internal val RAISED: Int get() = ThemeState.current.raised
+internal val MUTED: Int get() = ThemeState.current.muted
 internal const val WHITE = Color.WHITE
 internal fun Context.dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
 internal fun View.pad(n: Int) = setPadding(context.dp(n), context.dp(n), context.dp(n), context.dp(n))
@@ -33,9 +33,38 @@ internal fun Context.round(color: Int, stroke: Int = Color.TRANSPARENT, radius: 
     setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(2), stroke)
 }
 internal fun Context.focusBackground(prominent: Boolean = false) = StateListDrawable().apply {
-    addState(intArrayOf(android.R.attr.state_focused), round(0xFF3A3A3D.toInt(), WHITE))
-    addState(intArrayOf(android.R.attr.state_pressed), round(0xFF48484A.toInt(), WHITE))
-    addState(intArrayOf(), round(if (prominent) 0xFFF3F3F6.toInt() else PANEL))
+    val theme = ThemeState.current
+    addState(intArrayOf(android.R.attr.state_focused), round(theme.focusFill, theme.focusStroke))
+    addState(intArrayOf(android.R.attr.state_pressed), round(theme.pressedFill, theme.focusStroke))
+    addState(intArrayOf(), round(if (prominent) theme.prominentFill else theme.panel))
+}
+/**
+ * The shared list-surface focus drawable: focused rows get the theme's
+ * row focus fill with its stroke, selected rows [selectedFill] (skipped
+ * when null), resting rows [restingFill]. Replaces the repeated inline
+ * StateListDrawable idiom at tabs, list rows and buttons.
+ */
+internal fun Context.listFocusBackground(selectedFill: Int?, restingFill: Int) = StateListDrawable().apply {
+    val theme = ThemeState.current
+    addState(intArrayOf(android.R.attr.state_focused), round(theme.focusFillRow, theme.focusStroke))
+    if (selectedFill != null) addState(intArrayOf(android.R.attr.state_selected), round(selectedFill))
+    addState(intArrayOf(), round(restingFill))
+}
+/**
+ * Makes a plain child TextView of a focusable container follow the
+ * container's focus: focused/pressed text comes from the theme's
+ * on-focus tokens, resting text from text/muted. Under Default the
+ * focused colors equal the resting colors, so nothing changes.
+ */
+internal fun TextView.focusAwareText(muted: Boolean = false) {
+    setDuplicateParentStateEnabled(true)
+    val theme = ThemeState.current
+    setTextColor(ColorStateList(
+        arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+        intArrayOf(
+            if (muted) theme.focusMuted else theme.focusText,
+            if (muted) theme.focusMuted else theme.focusText,
+            if (muted) theme.muted else theme.text)))
 }
 internal fun Context.text(value: String, size: Float = 16f, color: Int = WHITE, bold: Boolean = false) = TextView(this).apply {
     text = value; textSize = size; setTextColor(color); includeFontPadding = false
@@ -52,7 +81,7 @@ internal fun Context.action(label: String, description: String = label, prominen
     textSize = 14f; typeface = Typeface.DEFAULT_BOLD; minHeight = dp(44); minimumHeight = dp(44); minWidth = 0; minimumWidth = 0
     setPadding(dp(16), dp(9), dp(16), dp(9)); background = focusBackground(prominent)
     setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused),intArrayOf(android.R.attr.state_pressed),intArrayOf()),
-        intArrayOf(WHITE,WHITE,if(prominent)INK else WHITE)))
+        intArrayOf(ThemeState.current.focusText,ThemeState.current.focusText,if(prominent)ThemeState.current.prominentText else ThemeState.current.text)))
     isFocusable = true; isFocusableInTouchMode = true
     setOnClickListener { click() }
     stateListAnimator = null

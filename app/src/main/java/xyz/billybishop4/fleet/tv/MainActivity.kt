@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
     private val artworkDelegate = lazy { ArtworkLoader.get(this) }
     internal val artwork get() = artworkDelegate.value
     private var lastLarge: Boolean? = null
+    private var lastTheme: String? = null
     internal val posterPool = androidx.recyclerview.widget.RecyclerView.RecycledViewPool()
     private lateinit var root: FrameLayout
     private lateinit var chrome: LinearLayout
@@ -133,11 +134,7 @@ class MainActivity : ComponentActivity() {
     }.apply {
         id=View.generateViewId()
         tag = "navigation:$label"
-        background = android.graphics.drawable.StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), round(RAISED, WHITE))
-            addState(intArrayOf(android.R.attr.state_selected), round(RAISED))
-            addState(intArrayOf(), round(android.graphics.Color.TRANSPARENT))
-        }
+        background = listFocusBackground(ThemeState.current.selectedFill, android.graphics.Color.TRANSPARENT)
     }
     private fun tabParams(section: Section, last: Boolean) = LinearLayout.LayoutParams(when (section) {
         Section.LIVE -> dp(112)
@@ -324,7 +321,18 @@ class MainActivity : ComponentActivity() {
     }
     internal fun render() {
         val route = model.route; val next = key(route)
-        val changed=screenKey!=next || screenRoute!=route
+        // A theme flip (Settings only) rebuilds the screen and refreshes
+        // the chrome in place; ThemeState was already applied by the model.
+        val themeChanged = lastTheme != null && lastTheme != model.preferences.theme
+        if (themeChanged) {
+            lastTheme = model.preferences.theme
+            root.setBackgroundColor(INK)
+            errorRow.background = round(PANEL)
+            chrome.removeViewAt(0)
+            builtSections = emptyList()
+            chrome.addView(topBar(), 0, LinearLayout.LayoutParams(-1, dp(66)))
+        } else if (lastTheme == null) lastTheme = model.preferences.theme
+        val changed=screenKey!=next || screenRoute!=route || themeChanged
         if (lastLarge != model.preferences.largePosters) { posterPool.clear(); lastLarge = model.preferences.largePosters }
         if (route is Route.Player) {
             if (changed) {

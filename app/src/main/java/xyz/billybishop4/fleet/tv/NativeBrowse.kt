@@ -111,14 +111,11 @@ internal class ProfilesScreen(private val a:MainActivity):NativeScreen {
 private class ProfileCard(a:MainActivity,open:(Provider)->Unit,options:(Provider)->Unit):LinearLayout(a) {
     private var provider:Provider?=null
     var profileId="";private set
-    private val name=a.text("",16f,bold=true).apply { maxLines=1;ellipsize=TextUtils.TruncateAt.END }
-    private val subtitle=a.text("",12f,MUTED)
+    private val name=a.text("",16f,bold=true).apply { maxLines=1;ellipsize=TextUtils.TruncateAt.END;focusAwareText() }
+    private val subtitle=a.text("",12f,MUTED).apply { focusAwareText(muted=true) }
     val primary=a.column().apply {
         gravity=Gravity.CENTER_VERTICAL;pad(12);isFocusable=true;isFocusableInTouchMode=true;isClickable=true
-        background=StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused),a.round(RAISED,WHITE))
-            addState(intArrayOf(),a.round(Color.TRANSPARENT))
-        }
+        background=a.listFocusBackground(null, Color.TRANSPARENT)
         add(name);gap(4);add(subtitle)
         setOnClickListener { provider?.let(open) }
     }
@@ -430,11 +427,7 @@ internal class DetailScreen(private val a:MainActivity,private val initial:Title
         { parent,_->parent.context.action("") {}.apply {
             layoutParams=RecyclerView.LayoutParams(a.dp(200),a.dp(48)).apply { marginEnd=a.dp(8) }
             gravity=Gravity.START or Gravity.CENTER_VERTICAL;maxLines=2;ellipsize=TextUtils.TruncateAt.END;textSize=13f
-            background=StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_focused),a.round(RAISED,WHITE))
-                addState(intArrayOf(android.R.attr.state_selected),a.round(RAISED))
-                addState(intArrayOf(),a.round(PANEL))
-            }
+            background=a.listFocusBackground(ThemeState.current.selectedFill,PANEL)
         } },
         { v,row,_->(v as Button).apply {
             val e=row.episode

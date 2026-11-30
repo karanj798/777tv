@@ -65,11 +65,7 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
             layoutParams = RecyclerView.LayoutParams(-1, a.dp(43)).apply { bottomMargin = a.dp(3) }
             gravity = Gravity.START or Gravity.CENTER_VERTICAL; maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END; textSize = 13f
-            background = android.graphics.drawable.StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_focused), a.round(RAISED, WHITE))
-                addState(intArrayOf(android.R.attr.state_selected), a.round(PANEL))
-                addState(intArrayOf(), a.round(Color.TRANSPARENT))
-            }
+            background = a.listFocusBackground(PANEL, Color.TRANSPARENT)
         }
     }, { v, item, _ ->
         (v as Button).apply {
@@ -341,13 +337,10 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
             val item = a.column().apply {
                 tag = "guide:${p.startMs}"; isFocusable = true; isFocusableInTouchMode = true
                 setPadding(a.dp(6), a.dp(8), a.dp(6), a.dp(8))
-                background = android.graphics.drawable.StateListDrawable().apply {
-                    addState(intArrayOf(android.R.attr.state_focused), a.round(RAISED, WHITE))
-                    addState(intArrayOf(), a.round(Color.TRANSPARENT))
-                }
+                background = a.listFocusBackground(null, Color.TRANSPARENT)
             }
-            item.add(a.text((if (current) "Now · " else "") + format.format(Date(p.startMs)) + " – " + format.format(Date(p.endMs)), 10f, MUTED))
-            item.gap(5); item.add(a.text(p.name, 13f, bold = current).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+            item.add(a.text((if (current) "Now · " else "") + format.format(Date(p.startMs)) + " – " + format.format(Date(p.endMs)), 10f, MUTED).apply { focusAwareText(muted = true) })
+            item.gap(5); item.add(a.text(p.name, 13f, bold = current).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; focusAwareText() })
             guide.add(item)
             if (index < upcoming.lastIndex) guide.add(View(a).apply { setBackgroundColor(PANEL) }, height = a.dp(1))
             if (focus == item.tag || (hadFocus && !focusedProgramPresent && index == 0)) item.requestFocus()

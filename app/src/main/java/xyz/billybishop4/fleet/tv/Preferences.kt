@@ -22,6 +22,7 @@ data class Preferences(
     val defaultProfileId: String = "",
     val vodEnabled: Boolean = false,
     val showVodProviderName: Boolean = true,
+    val theme: String = "Default",
 ) {
     fun json() = JSONObject().apply {
         put("startupScreen", startSection); put("largePosters", largePosters)
@@ -33,6 +34,7 @@ data class Preferences(
         put("defaultProfileId", defaultProfileId)
         put("vodEnabled", vodEnabled)
         put("showVodProviderName", showVodProviderName)
+        put("theme", theme)
     }
     companion object {
         fun decode(j: JSONObject) = Preferences(
@@ -52,6 +54,7 @@ data class Preferences(
             defaultProfileId = j.optString("defaultProfileId").take(256),
             vodEnabled = j.optBoolean("vodEnabled"),
             showVodProviderName = j.optBoolean("showVodProviderName", true),
+            theme = j.optString("theme").takeIf { it in listOf("Default", "TiviMate") } ?: "Default",
         )
         private fun language(value: String) = value.takeIf { it.isEmpty() || Regex("[a-zA-Z]{2,3}(?:-[a-zA-Z]{2,4})?").matches(it) } ?: ""
     }
