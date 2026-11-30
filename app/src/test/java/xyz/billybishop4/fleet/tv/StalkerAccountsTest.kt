@@ -349,6 +349,8 @@ class StalkerAccountsTest {
         // Before the edit, b is the LFU head and a the last resort.
         assertEquals(listOf("b", "a"), accounts.selectionOrder(listOf(a, b)).map { it.id })
         accounts.resetIfMacChanged(a, a.copy(mac = "00:1A:79:00:00:77"))
+        // The reset touches only a's record; b keeps its count.
+        assertEquals(2L, store.usageMap["b"]?.count)
         // After the reset a counts as never-used: it leads the order.
         assertEquals(listOf("a", "b"), accounts.selectionOrder(listOf(a, b)).map { it.id })
     }
