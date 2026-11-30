@@ -139,10 +139,11 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
                 if (candidate.id != attempts.first().id) synchronized(switchLock) { pendingSwitch = candidate }
                 return result
             } catch (e: PortalTokenDiedException) {
-                // The deferred first attempt: the account's token died
-                // and its re-authentication is still unspent.
+                // Only the deferred first attempt can raise this: the
+                // account's token died and its re-authentication is
+                // still unspent.
                 acc.noteAuthFailure(candidate)
-                incumbentYielded = true
+                if (index == 0) incumbentYielded = true
             } catch (e: PortalDeniedException) { acc.noteAuthFailure(candidate); denial = e }
             catch (e: PortalAuthFailedException) { acc.noteAuthFailure(candidate); authFailure = e }
         }

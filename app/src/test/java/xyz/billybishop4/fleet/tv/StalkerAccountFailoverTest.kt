@@ -590,6 +590,29 @@ class StalkerAccountFailoverTest {
         assertEquals(2, portal.handshakes(macA))
     }
 
+    @Test fun `a siblings rate limit after a yield aborts the pass and skips the fallback`() = runBlocking {
+        val portal = FakePortal()
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        val repo = repository(portal, store, listOf(a, b))
+
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertEquals(1, portal.handshakes(macA))
+        portal.steal(macA)
+        portal.modes[macB] = Mode.RATE_LIMITED
+
+        // The incumbent yields (token death), the sibling answers 429:
+        // a non-auth failure propagates immediately — the incumbent's
+        // deferred re-authentication is NOT spent as a fallback.
+        try { repo.channels(a); fail("Rate-limited portal accepted") }
+        catch (e: HttpFailure) { assertEquals(429, e.status) }
+        assertEquals(1, portal.handshakes(macA))
+        assertEquals(1, portal.attempts(macB))
+        assertEquals(0, portal.handshakes(macB))
+        assertEquals("a", store.active["http://portal.example:80"])
+        assertNull(repo.consumeAccountSwitch())
+    }
+
     @Test fun `with account grouping off a token death heals in place and never attempts the sibling`() = runBlocking {
         val portal = FakePortal()
         portal.modes[macA] = Mode.AUTH_FAILED
@@ -603,5 +626,23 @@ class StalkerAccountFailoverTest {
         // sibling was never attempted, even though one is configured.
         assertEquals(2, portal.handshakes(macA))
         assertEquals(0, portal.attempts(macB))
+    }
+
+    @Test fun `with account grouping off a stolen token heals in place and the sibling stays untouched`() = runBlocking {
+        val portal = FakePortal()
+        val a = account("a", macA); val b = account("b", macB)
+        // The flag-off construction: no StalkerAccounts at all.
+        val repo = Repository(emptyList(), http = portal, stalkerProviders = { listOf(a, b) })
+
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertEquals(1, portal.handshakes(macA))
+        portal.steal(macA)
+
+        // The theft is real but switching is off: the session steals
+        // the token back with its single re-authentication and serves.
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertEquals(2, portal.handshakes(macA))
+        assertEquals(0, portal.attempts(macB))
+        assertNull(repo.consumeAccountSwitch())
     }
 }
