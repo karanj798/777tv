@@ -50,4 +50,16 @@ asserts
 
 ## Outcome
 
-_Filled in after merge._
+Shipped: merged to main at e88ee08 (branch fix/cc-icon-centering:
+ae7f11a plan, 6ff0992 fix + test, cfbcfdb tolerance tightening from
+code review). Letters translated +1.3 (9.9→11.2, 16.3→17.6); combined
+letters center (12.005, 12) vs rect center (12, 12). IconsCenteringTest
+fails pre-fix (letters center x=10.7046 vs rect 12.0) and passes
+post-fix; tolerances tightened 1.0→0.25 per @code-reviewer. Skip
+numerals audited — no change needed (on-axis within 0.13, uniform
+vertical placement). @code-reviewer APPROVE, @security-reviewer PASS.
+Full pure-JVM suite 253 run / 46 failures, identical to the
+environmental baseline. APK rebuilt via the manual pipeline
+(classes3.dex swap only, defined-class parity 720/720 vs the previous
+build), APK GATE: PASS; dev3 release asset replaced. TV check: open
+the player and confirm the CC letters sit centered in the badge.
