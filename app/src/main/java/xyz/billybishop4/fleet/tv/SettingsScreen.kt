@@ -171,10 +171,10 @@ internal class SettingsScreen(private val a: MainActivity) : NativeScreen {
                 if (closed) return@launch
                 val text = a.text(content, 13f).apply { pad(16); setTextIsSelectable(true) }
                 licenseDialog = android.app.AlertDialog.Builder(a).setTitle(names[index]).setView(ScrollView(a).apply { addView(text) }).setPositiveButton("Done", null).show().apply {
-                    window?.setBackgroundDrawable(a.round(PANEL))
+                    window?.setBackgroundDrawable(a.round(PANEL,radius=ThemeState.current.panelRadiusDp))
                 }
             }
-        }.setNegativeButton("Done", null).show().apply { window?.setBackgroundDrawable(a.round(PANEL)) }
+        }.setNegativeButton("Done", null).show().apply { window?.setBackgroundDrawable(a.round(PANEL,radius=ThemeState.current.panelRadiusDp)) }
     }
 }
 
@@ -186,9 +186,17 @@ private class SettingRow(context: Context, name: String, private val checkable: 
         isFocusable = true; isFocusableInTouchMode = true; isClickable = true
         minimumHeight = context.dp(54); setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
         background = context.focusBackground()
-        addView(context.text(name, 14f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; focusAwareText() }, LayoutParams(0, -2, 1f))
+        addView(context.text(name, ThemeState.current.rowTitleSp).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; focusAwareText() }, LayoutParams(0, -2, 1f))
         addView(value, LayoutParams(-2, -2).apply { marginStart = context.dp(16) })
-        if (!checkable) addView(context.text("›", 19f, MUTED).apply { focusAwareText(muted = true) }, LayoutParams(-2, -2).apply { marginStart = context.dp(12) })
+        if (!checkable) addView(ImageView(context).apply {
+            // The vector chevron, following the row's focus like the texts do.
+            setImageDrawable(context.appIcon("chevron-right"))
+            setDuplicateParentStateEnabled(true)
+            val theme = ThemeState.current
+            imageTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                intArrayOf(theme.focusMuted, theme.focusMuted, theme.muted))
+        }, LayoutParams(context.dp(19), context.dp(19)).apply { marginStart = context.dp(12) })
     }
     fun bind(text: String, selected: Boolean?) {
         if (value.text.toString() != text) value.text = text

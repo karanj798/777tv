@@ -44,3 +44,25 @@ internal fun episodeLine(episode: Episode?): String? {
     val base = "S${episode.season} E${episode.number}"
     return if (episode.name.isBlank()) base else "$base • ${episode.name}"
 }
+
+/** The programme on at [nowMs]: starts inclusive, ends exclusive. Null when the guide has a gap there. */
+internal fun currentProgram(programs: List<GuideProgram>, nowMs: Long): GuideProgram? =
+    programs.firstOrNull { nowMs >= it.startMs && nowMs < it.endMs }
+
+/** What the one player UI shows in its seek slot for Live TV. */
+internal sealed interface LiveSlot {
+    /** The current programme's progress, 0f..1f — drawn as a filled, non-seekable bar. */
+    data class Progress(val fraction: Float) : LiveSlot
+    /** No usable programme times: a plain LIVE indicator instead of a bar. */
+    data object LiveIndicator : LiveSlot
+}
+
+/**
+ * Live seek-slot state for [nowMs]. A programme with no usable span
+ * (end <= start) is treated like no programme — a bar would lie.
+ */
+internal fun liveSlot(nowMs: Long, program: GuideProgram?): LiveSlot {
+    if (program == null || program.endMs <= program.startMs) return LiveSlot.LiveIndicator
+    val fraction = (nowMs - program.startMs).toFloat() / (program.endMs - program.startMs).toFloat()
+    return LiveSlot.Progress(fraction.coerceIn(0f, 1f))
+}

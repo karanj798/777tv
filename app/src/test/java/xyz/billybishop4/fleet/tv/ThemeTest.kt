@@ -80,6 +80,40 @@ class ThemeTest {
         assertEquals(0xFF2F80ED.toInt(), t.focusRing)
     }
 
+    @Test fun `default shape tokens pin the shipped geometry`() {
+        val t = AppTheme.Default
+        assertEquals(16, t.focusRadiusDp)
+        assertEquals(16, t.rowRadiusDp)
+        assertEquals(16, t.cardRadiusDp)
+        assertEquals(16, t.panelRadiusDp)
+        assertEquals(12, t.controlRadiusDp)
+        assertEquals(3, t.rowGapDp)
+        assertEquals(6, t.listGapDp)
+        assertEquals(25f, t.screenTitleSp)
+        assertEquals(14f, t.rowTitleSp)
+        assertEquals(17f, t.vodRowTitleSp)
+        assertEquals(2, t.posterRingDp)
+        assertEquals(1f, t.posterFocusScale)
+        assertEquals(false, t.posterFocusEmphasis)
+    }
+
+    @Test fun `tiviMate shape tokens pin the target board spec`() {
+        val t = AppTheme.TiviMate
+        assertEquals(999, t.focusRadiusDp)
+        assertEquals(14, t.rowRadiusDp)
+        assertEquals(16, t.cardRadiusDp)
+        assertEquals(18, t.panelRadiusDp)
+        assertEquals(999, t.controlRadiusDp)
+        assertEquals(8, t.rowGapDp)
+        assertEquals(8, t.listGapDp)
+        assertEquals(28f, t.screenTitleSp)
+        assertEquals(19f, t.rowTitleSp)
+        assertEquals(19f, t.vodRowTitleSp)
+        assertEquals(4, t.posterRingDp)
+        assertEquals(1.06f, t.posterFocusScale)
+        assertEquals(true, t.posterFocusEmphasis)
+    }
+
     @Test fun `appThemeFor resolves names and falls back to Default`() {
         assertSame(AppTheme.Default, appThemeFor("Default"))
         assertSame(AppTheme.TiviMate, appThemeFor("TiviMate"))

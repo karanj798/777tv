@@ -70,7 +70,7 @@ class TvFlowTest:NativeTestBase(){
         val p=ui{Store(a).providers().getOrThrow().first{it.name=="Fixture IPTV"}}
         assertEquals("fixture-device-id",p.deviceId);assertEquals("hardware-two",p.hwVersion2);assertEquals("1234",p.pin);assertEquals("fixture-firmware",p.version);assertEquals("218",p.imageVersion);assertEquals("",p.signature)
         val blob=ui{a.getSharedPreferences("fleet-tv",0).getString("providers-encrypted","")!!};assertFalse(blob.contains("fixture-device-id"));assertFalse(blob.contains("fixture-credential"))
-        openChannels();ui{a.window.decorView.findTag("channel:1")!!.performLongClick()};click("★ Favorites");await{ui{(a.window.decorView.findTag("channels")as RecyclerView).adapter!!.itemCount==1}}
+        openChannels();ui{a.window.decorView.findTag("channel:1")!!.performLongClick()};click("Favorites");await{ui{(a.window.decorView.findTag("channels")as RecyclerView).adapter!!.itemCount==1}}
         field("Search channels","News");await{tagged("channel:1")!=null};field("Search channels","");click("All channels");click("Sports");await{tagged("channel:2")!=null};ui{a.window.decorView.findTag("channel:2")!!.performClick()};playing()
         await{ui{a.player!!.isCurrentMediaItemLive&&a.player!!.currentPosition>30000}};ui{a.window.decorView.findTag("channel:2")!!.performClick()};await{tagged("channels")?.isShown==false};device.pressBack();await{tagged("channels")?.isShown==true};assertEquals("Sports",ui{a.model.channelGroup})
     }

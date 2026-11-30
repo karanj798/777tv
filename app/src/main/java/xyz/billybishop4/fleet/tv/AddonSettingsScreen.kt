@@ -11,6 +11,7 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import java.net.URI
@@ -106,7 +107,15 @@ internal class AddonSettingsScreen(private val a: MainActivity) : NativeScreen {
                     add(a.text(name, 15f, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; focusAwareText() })
                     gap(4); add(a.text(listOf(if (addon.enabled) "Enabled" else "Disabled",capabilityLabel(addon)).filter{it.isNotEmpty()}.joinToString(" · "),12f,MUTED).apply { focusAwareText(muted = true) })
                 }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(a.text("Options  ›", 13f, MUTED).apply { focusAwareText(muted = true) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = a.dp(16) })
+                addView(a.text("Options", 13f, MUTED).apply { focusAwareText(muted = true) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = a.dp(16) })
+                addView(ImageView(a).apply {
+                    setImageDrawable(a.appIcon("chevron-right"))
+                    setDuplicateParentStateEnabled(true)
+                    val theme = ThemeState.current
+                    imageTintList = android.content.res.ColorStateList(
+                        arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                        intArrayOf(theme.focusMuted, theme.focusMuted, theme.muted))
+                }, LinearLayout.LayoutParams(a.dp(16), a.dp(16)).apply { marginStart = a.dp(2) })
                 setOnClickListener { if (!m.busy) options(addon) }
             }
             rows.add(row); rows.gap(4)

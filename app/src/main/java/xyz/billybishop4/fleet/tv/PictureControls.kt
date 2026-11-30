@@ -117,7 +117,7 @@ internal fun showPictureControls(
         .setNeutralButton("Reset picture", null).setPositiveButton("Done", null).create()
     dialog.setOnShowListener {
         dialog.window?.apply {
-            setBackgroundDrawable(a.round(PANEL, radius = 16)); decorView.clipToOutline = true
+            setBackgroundDrawable(a.round(PANEL, radius = ThemeState.current.panelRadiusDp)); decorView.clipToOutline = true
             setLayout(a.dp(560).coerceAtMost(a.resources.displayMetrics.widthPixels - a.dp(48)), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val reset = dialog.getButton(AlertDialog.BUTTON_NEUTRAL).quiet().apply {

@@ -62,10 +62,11 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
     }, recycle = { (it as LiveChannelRow).release() })
     private val groupAdapter = NativeAdapter<LiveGroup>({ it.key }, { _, _ ->
         a.action("") {}.apply {
-            layoutParams = RecyclerView.LayoutParams(-1, a.dp(43)).apply { bottomMargin = a.dp(3) }
+            layoutParams = RecyclerView.LayoutParams(-1, a.dp(43)).apply { bottomMargin = a.dp(ThemeState.current.rowGapDp) }
             gravity = Gravity.START or Gravity.CENTER_VERTICAL; maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END; textSize = 13f
             background = a.listFocusBackground(PANEL, Color.TRANSPARENT)
+            compoundDrawablePadding = a.dp(8)
         }
     }, { v, item, _ ->
         (v as Button).apply {
@@ -73,6 +74,15 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
             tag = if (item.favorite) "category:favorites" else "button:${item.group}"
             contentDescription = if (item.favorite) favoriteDescription() else item.name
             isSelected = groupSelected(item)
+            // The favorites group carries the vector star, tinted like the label.
+            if (item.favorite) {
+                val star = a.appIcon("star-filled").apply { setBounds(0, 0, a.dp(15), a.dp(15)) }
+                val theme = ThemeState.current
+                compoundDrawableTintList = android.content.res.ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                    intArrayOf(theme.focusText, theme.focusText, theme.text))
+                setCompoundDrawablesRelative(star, null, null, null)
+            } else setCompoundDrawablesRelative(null, null, null, null)
             setOnClickListener { activateGroup(item, this) }
         }
     })
@@ -185,7 +195,7 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
         list.invalidate()
     }
 
-    private fun favoriteDescription() = if (m.onlyFavoriteChannels) "★ Favorites only" else "★ Favorites"
+    private fun favoriteDescription() = if (m.onlyFavoriteChannels) "Favorites only" else "Favorites"
     private fun groupSelected(item: LiveGroup) = if (item.favorite) m.onlyFavoriteChannels else !m.onlyFavoriteChannels && item.group == m.channelGroup
     private fun showOptions() {
         cancelRowFocus()
@@ -390,7 +400,7 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
             val nextCategories = listOf(listVersion, hidden)
             if (nextCategories != categoryKey) {
                 categoryKey = nextCategories
-                val categories = listOf(LiveGroup("all", "All channels", "All channels"), LiveGroup("favorites", "★ Favorites", favorite = true)) +
+                val categories = listOf(LiveGroup("all", "All channels", "All channels"), LiveGroup("favorites", "Favorites", favorite = true)) +
                     categoryNames.filterNot { it in hidden || it == "All channels" }.map { LiveGroup("category:$it", it, it) }
                 groupAdapter.submitList(categories)
             }

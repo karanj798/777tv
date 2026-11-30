@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
         error = text("", 13f, 0xFFFFC4C4.toInt()).apply { tag = "error";maxLines=3 }
         retry = makeRetry()
         errorRow=row().apply {
-            background=round(PANEL);pad(10);visibility=View.GONE
+            background=round(PANEL,radius=ThemeState.current.panelRadiusDp);pad(10);visibility=View.GONE
             addView(error,LinearLayout.LayoutParams(0,-2,1f));button(retry)
         }
         content.add(errorRow)
@@ -332,7 +332,7 @@ class MainActivity : ComponentActivity() {
         if (themeChanged) {
             lastTheme = model.preferences.theme
             root.setBackgroundColor(INK)
-            errorRow.background = round(PANEL)
+            errorRow.background = round(PANEL,radius=ThemeState.current.panelRadiusDp)
             // The retry button is built once in onCreate; its quiet()
             // background and action() text list hold colors resolved
             // under the old theme, so rebuild and swap it in place.

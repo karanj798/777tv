@@ -116,9 +116,16 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
     }
     private fun updateToggle() {
         val visible = advanced.visibility == View.VISIBLE
-        toggle.text = if (visible) "Advanced settings  −" else "Advanced settings  +"
+        toggle.text = "Advanced settings"
         toggle.contentDescription = if (visible) "Hide advanced settings" else "Advanced settings"
         toggle.tag = "button:${toggle.contentDescription}"
+        // Expand/collapse is the vector plus/close, tinted like the label.
+        val theme = ThemeState.current
+        toggle.compoundDrawableTintList = android.content.res.ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+            intArrayOf(theme.focusText, theme.focusText, theme.text))
+        toggle.setCompoundDrawablesRelative(null, null, a.appIcon(if (visible) "close" else "plus").apply { setBounds(0, 0, a.dp(14), a.dp(14)) }, null)
+        toggle.compoundDrawablePadding = a.dp(7)
     }
     private fun submit(testing: Boolean) {
         val p = m.providerDraft ?: return

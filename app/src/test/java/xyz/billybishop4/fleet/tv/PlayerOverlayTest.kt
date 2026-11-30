@@ -88,4 +88,46 @@ class PlayerOverlayTest {
     @Test fun episodeLineMovieIsNull() {
         assertNull(episodeLine(null))
     }
+
+    // --- One player UI: the Live seek slot (programme progress / LIVE indicator) ---
+
+    private fun program(startMin: Long, endMin: Long, name: String = "Show") =
+        GuideProgram(name, startMin * 60_000L, endMin * 60_000L)
+
+    @Test fun currentProgramFindsTheAiringShow() {
+        val programs = listOf(program(0, 30, "Early"), program(30, 60, "Late"))
+        assertEquals("Early", currentProgram(programs, 15 * 60_000L)?.name)
+        assertEquals("Late", currentProgram(programs, 45 * 60_000L)?.name)
+    }
+
+    @Test fun currentProgramStartInclusiveEndExclusive() {
+        val programs = listOf(program(0, 30, "Early"), program(30, 60, "Late"))
+        assertEquals("Early", currentProgram(programs, 0L)?.name)
+        assertEquals("Late", currentProgram(programs, 30 * 60_000L)?.name)
+    }
+
+    @Test fun currentProgramGapAndEmptyAreNull() {
+        assertNull(currentProgram(listOf(program(0, 30)), 45 * 60_000L))
+        assertNull(currentProgram(emptyList(), 0L))
+    }
+
+    @Test fun liveSlotWithoutProgramIsIndicator() {
+        assertEquals(LiveSlot.LiveIndicator, liveSlot(1_000L, null))
+    }
+
+    @Test fun liveSlotDegenerateProgramIsIndicator() {
+        assertEquals(LiveSlot.LiveIndicator, liveSlot(1_000L, program(10, 10)))
+        assertEquals(LiveSlot.LiveIndicator, liveSlot(1_000L, program(10, 5)))
+    }
+
+    @Test fun liveSlotProgressFraction() {
+        val slot = liveSlot(15 * 60_000L, program(0, 60))
+        assertTrue(slot is LiveSlot.Progress)
+        assertEquals(0.25f, (slot as LiveSlot.Progress).fraction, 0.001f)
+    }
+
+    @Test fun liveSlotFractionClampsOutsideTheProgram() {
+        assertEquals(0f, (liveSlot(-5 * 60_000L, program(0, 60)) as LiveSlot.Progress).fraction, 0.001f)
+        assertEquals(1f, (liveSlot(90 * 60_000L, program(0, 60)) as LiveSlot.Progress).fraction, 0.001f)
+    }
 }

@@ -29,26 +29,27 @@ internal val MUTED: Int get() = ThemeState.current.muted
 internal const val WHITE = Color.WHITE
 internal fun Context.dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
 internal fun View.pad(n: Int) = setPadding(context.dp(n), context.dp(n), context.dp(n), context.dp(n))
-internal fun Context.round(color: Int, stroke: Int = Color.TRANSPARENT, radius: Int = 16) = GradientDrawable().apply {
-    setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(2), stroke)
+internal fun Context.round(color: Int, stroke: Int = Color.TRANSPARENT, radius: Int = 16, strokeDp: Int = 2) = GradientDrawable().apply {
+    setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(strokeDp), stroke)
 }
 internal fun Context.focusBackground(prominent: Boolean = false) = StateListDrawable().apply {
     val theme = ThemeState.current
-    addState(intArrayOf(android.R.attr.state_focused), round(theme.focusFill, theme.focusStroke))
-    addState(intArrayOf(android.R.attr.state_pressed), round(theme.pressedFill, theme.focusStroke))
-    addState(intArrayOf(), round(if (prominent) theme.prominentFill else theme.panel))
+    addState(intArrayOf(android.R.attr.state_focused), round(theme.focusFill, theme.focusStroke, radius = theme.focusRadiusDp))
+    addState(intArrayOf(android.R.attr.state_pressed), round(theme.pressedFill, theme.focusStroke, radius = theme.focusRadiusDp))
+    addState(intArrayOf(), round(if (prominent) theme.prominentFill else theme.panel, radius = theme.rowRadiusDp))
 }
 /**
  * The shared list-surface focus drawable: focused rows get the theme's
- * row focus fill with its stroke, selected rows [selectedFill] (skipped
- * when null), resting rows [restingFill]. Replaces the repeated inline
+ * row focus fill with its stroke (a capsule under TiviMate), selected
+ * rows [selectedFill] (skipped when null), resting rows [restingFill]
+ * at the theme's row radius. Replaces the repeated inline
  * StateListDrawable idiom at tabs, list rows and buttons.
  */
 internal fun Context.listFocusBackground(selectedFill: Int?, restingFill: Int) = StateListDrawable().apply {
     val theme = ThemeState.current
-    addState(intArrayOf(android.R.attr.state_focused), round(theme.focusFillRow, theme.focusStroke))
-    if (selectedFill != null) addState(intArrayOf(android.R.attr.state_selected), round(selectedFill))
-    addState(intArrayOf(), round(restingFill))
+    addState(intArrayOf(android.R.attr.state_focused), round(theme.focusFillRow, theme.focusStroke, radius = theme.focusRadiusDp))
+    if (selectedFill != null) addState(intArrayOf(android.R.attr.state_selected), round(selectedFill, radius = theme.rowRadiusDp))
+    addState(intArrayOf(), round(restingFill, radius = theme.rowRadiusDp))
 }
 /**
  * Makes a plain child TextView of a focusable container follow the
@@ -91,16 +92,20 @@ internal fun LinearLayout.button(view: View, weight: Float = 0f) {
 }
 internal fun Button.quiet() = apply {
     background = StateListDrawable().apply {
-        addState(intArrayOf(android.R.attr.state_focused), context.round(RAISED, WHITE))
-        addState(intArrayOf(android.R.attr.state_selected), context.round(PANEL))
-        addState(intArrayOf(), context.round(Color.TRANSPARENT))
+        // The fill stays dark in both skins (framework dialog text is
+        // light and would vanish on the white pill — the documented
+        // v1 exception), but the shape follows the theme's focus radius.
+        val theme = ThemeState.current
+        addState(intArrayOf(android.R.attr.state_focused), context.round(RAISED, WHITE, radius = theme.focusRadiusDp))
+        addState(intArrayOf(android.R.attr.state_selected), context.round(PANEL, radius = theme.rowRadiusDp))
+        addState(intArrayOf(), context.round(Color.TRANSPARENT, radius = theme.rowRadiusDp))
     }
     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     textSize = 14f; minHeight = context.dp(40); minimumHeight = context.dp(40)
     setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
 }
 internal fun LinearLayout.heading(title: String, subtitle: String = "") {
-    add(context.text(title, 25f, bold = true).apply { maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END }); gap(6)
+    add(context.text(title, ThemeState.current.screenTitleSp, bold = true).apply { maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END }); gap(6)
     if (subtitle.isNotEmpty()) add(context.text(subtitle, 14f, MUTED).apply { maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END })
     gap(16)
 }
@@ -112,8 +117,8 @@ internal fun Context.field(label: String, value: String, password: Boolean = fal
         setSingleLine(true); imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), round(PANEL, WHITE))
-            addState(intArrayOf(), round(PANEL))
+            addState(intArrayOf(android.R.attr.state_focused), round(PANEL, WHITE, radius = ThemeState.current.rowRadiusDp))
+            addState(intArrayOf(), round(PANEL, radius = ThemeState.current.rowRadiusDp))
         }
         setPadding(dp(14), dp(10), dp(14), dp(10)); setText(value)
         // D-pad focus highlights an input; Center opens the TV keyboard.
@@ -198,7 +203,7 @@ internal fun Context.chooseOption(title:String,values:List<String>,selected:Int,
 }
 private fun Context.styleDialog(dialog:AlertDialog) {
     dialog.window?.apply {
-        setBackgroundDrawable(round(PANEL,radius=16));decorView.clipToOutline=true
+        setBackgroundDrawable(round(PANEL,radius=ThemeState.current.panelRadiusDp));decorView.clipToOutline=true
         setLayout(dp(500).coerceAtMost(resources.displayMetrics.widthPixels-dp(48)),ViewGroup.LayoutParams.WRAP_CONTENT)
     }
     for(button in listOf(AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL))dialog.getButton(button)?.quiet()?.isAllCaps=false

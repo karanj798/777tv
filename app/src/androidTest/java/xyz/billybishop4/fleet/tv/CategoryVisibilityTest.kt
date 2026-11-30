@@ -38,7 +38,7 @@ class CategoryVisibilityTest : NativeTestBase() {
         assertFalse(category("News").isChecked);screenshot("category-visibility");dialogButton("Done")
         count(1);await { tagged("button:News")==null && tagged("button:Sports")!=null }
         field("Search channels","Morning");count(0);field("Search channels","");count(1)
-        click("★ Favorites");count(1)
+        click("Favorites");count(1)
         rule.scenario.recreate()
         await { find(primary.name)!=null };count(1)
         assertEquals(setOf("News"),ui { Store(a).hiddenCategories()[primary.id] })

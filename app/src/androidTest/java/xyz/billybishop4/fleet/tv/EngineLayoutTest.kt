@@ -47,7 +47,7 @@ class EngineLayoutTest : NativeTestBase() {
     @Test fun liveHasNoTimelineAndPreviewFullscreenKeepsPlayer() {
         tune()
         val player = ui { a.activePlayer }
-        assertNotNull(player); assertNull(tagged("vod-controls")); assertNull(tagged("exo_progress"))
+        assertNotNull(player); assertNull(tagged("player-controls")); assertNull(tagged("exo_progress"))
         assertFalse(ui { player!!.isCommandAvailable(Player.COMMAND_SEEK_BACK) })
         assertFalse(ui { player!!.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) })
         assertTrue(info().getBoolean("audio")); assertEquals("ExoPlayer", info().getString("engine"))
@@ -100,7 +100,7 @@ class EngineLayoutTest : NativeTestBase() {
         val watch = Watch(title, Stream("Local media", "http://10.0.2.2:8878/hls/fixture/orig.m3u8"))
         ui { a.model.open(Route.Player(watch)) }
         await(45000) { info().optBoolean("playing") && info().optInt("width") > 0 }
-        assertNotNull(tagged("vod-controls"))
+        assertNotNull(tagged("player-controls"))
         device.pressKeyCode(KeyEvent.KEYCODE_MEDIA_PAUSE); await { ui { a.activePlayer?.playWhenReady == false } }
         ui { a.activePlayer!!.seekTo(18000) }; device.pressKeyCode(KeyEvent.KEYCODE_MEDIA_PLAY)
         await { info().optLong("positionMs") > 17000 && info().optBoolean("playing") }
