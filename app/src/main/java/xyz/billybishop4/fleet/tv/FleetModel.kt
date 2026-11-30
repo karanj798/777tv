@@ -74,10 +74,12 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     private var addonDraftValue by state("")
     val addonDraft:String get()=addonDraftValue
     private var fixtureAddons:List<Addon>?=null
+    /** The one account-grouping instance: shared by every Repository construction and by the provider save path (a MAC-changing edit resets the account record), so all accounting writes serialize on the same lock. Declared before [repository], whose factory reads it. */
+    private val stalkerAccounts = StalkerAccounts(store, defaultProviderId = { preferences.defaultProfileId })
     var repository by state(makeRepository()); private set
     /** The one Repository factory: every construction gets the live profile list and — only while the account-failover preference is on — the account-grouping store, so flag-off is the pre-feature code path by construction. */
     private fun makeRepository(): Repository = Repository(addons, stalkerCatalogCache = store.stalkerCatalogCache(),
-        stalkerProviders = { providers }, accounts = if (preferences.accountFailover) StalkerAccounts(store, defaultProviderId = { preferences.defaultProfileId }) else null)
+        stalkerProviders = { providers }, accounts = if (preferences.accountFailover) stalkerAccounts else null)
     /** One-shot notice naming the account an automatic switch landed on; MainActivity shows it as a Toast and clears it. */
     var accountNotice by state<String?>(null); private set
     fun noteAccountSwitch(p: Provider) { accountNotice = "Switched to account '${p.name}'" }
@@ -496,8 +498,12 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
                 throw UserMessage("This account already exists — \"${existing.name}\" uses the same server and MAC address.")
             }
             val openFirstProfile=route==Route.AddProvider && providers.isEmpty()
-            val updated = if (providers.any { it.id == provider.id }) providers.map { if (it.id == provider.id) provider else it } else providers + provider
+            val previous = providers.firstOrNull { it.id == provider.id }
+            val updated = if (previous != null) providers.map { if (it.id == provider.id) provider else it } else providers + provider
             store.providers(updated); providers = updated
+            // An edit that changes the MAC makes this a different account:
+            // drop the old account's usage count and failure stamp (spec §10).
+            if (previous != null) stalkerAccounts.resetIfMacChanged(previous, provider)
             for(i in history.indices)history[i]=history[i].copy(route=when(val old=history[i].route) {
                 is Route.Channels -> if(old.provider.id==provider.id)Route.Channels(provider) else old
                 is Route.Vod -> if(old.provider.id==provider.id)Route.Vod(provider) else old

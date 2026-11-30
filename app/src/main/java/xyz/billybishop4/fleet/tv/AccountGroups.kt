@@ -204,6 +204,27 @@ class StalkerAccounts(
         }
     }
 
+    /**
+     * Save-time counterpart of the duplicate guard, called when an
+     * existing profile is saved: if the profile's MAC changed
+     * (normalized comparison — the same one [duplicateAccount] uses,
+     * so a mere respelling does not count), the profile is
+     * effectively a new account, so its usage record — count and
+     * failure stamp together — is dropped and it starts fresh in
+     * selection ordering with no inherited cooldown. A save that
+     * keeps the MAC, a non-stalker profile, or mismatched ids
+     * leaves every record untouched.
+     */
+    fun resetIfMacChanged(previous: Provider, updated: Provider) {
+        if (previous.id != updated.id) return
+        if (previous.kind != "stalker" || updated.kind != "stalker") return
+        if (normalizedMac(previous.mac) == normalizedMac(updated.mac)) return
+        synchronized(lock) {
+            val current = store.usage()
+            if (updated.id in current) store.setUsage(current - updated.id)
+        }
+    }
+
     /** Records an authorization failure for [provider], starting its cooldown; creates a zero-count entry when the account has never served. Count and lastUsed are untouched. */
     fun noteAuthFailure(provider: Provider) {
         synchronized(lock) {
