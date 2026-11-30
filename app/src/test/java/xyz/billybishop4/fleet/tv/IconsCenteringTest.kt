@@ -124,10 +124,10 @@ class IconsCenteringTest {
         val letters = pathBox(specs[1].pathData)
         assertTrue(
             "CC letters off-center horizontally: letters center x=${letters.centerX}, rect center x=${rect.centerX}",
-            abs(letters.centerX - rect.centerX) <= 1.0f)
+            abs(letters.centerX - rect.centerX) <= 0.25f)
         assertTrue(
             "CC letters off-center vertically: letters center y=${letters.centerY}, rect center y=${rect.centerY}",
-            abs(letters.centerY - rect.centerY) <= 1.0f)
+            abs(letters.centerY - rect.centerY) <= 0.25f)
     }
 
     @Test fun `skip numerals are centered on the icon axis`() {
@@ -138,7 +138,7 @@ class IconsCenteringTest {
                 val box = pathBox(digits.pathData)
                 assertTrue(
                     "$name $seconds numeral off-axis: center x=${box.centerX}",
-                    abs(box.centerX - 12f) <= 1.0f)
+                    abs(box.centerX - 12f) <= 0.25f)
                 centersY += box.centerY
             }
         }
@@ -147,6 +147,6 @@ class IconsCenteringTest {
         // their vertical centers must agree — a drift in any single
         // value is the same class of offset bug as the CC letters.
         val spread = (centersY.maxOrNull() ?: 0f) - (centersY.minOrNull() ?: 0f)
-        assertTrue("skip numeral vertical placement drifts across values: $centersY", spread <= 0.5f)
+        assertTrue("skip numeral vertical placement drifts across values: $centersY", spread <= 0.25f)
     }
 }

@@ -41,12 +41,12 @@ New `IconsCenteringTest` (pure JVM): a minimal path-data bounding-box
 parser (M/L/H/V/A/Z, arcs sampled via endpoint→center conversion) that
 asserts
 
-- CC letters' combined bbox center is within 1.0 viewport unit of the
-  rect's bbox center on each axis (pre-fix dx = 1.30 → fails;
+- CC letters' combined bbox center is within 0.25 viewport units of
+  the rect's bbox center on each axis (pre-fix dx = 1.30 → fails;
   post-fix dx = 0.005 → passes);
-- each skip numeral's bbox center x is within 1.0 of the icon axis
+- each skip numeral's bbox center x is within 0.25 of the icon axis
   (12), for rewind and forward at 5/10/15/30, and all values share the
-  same vertical center within 0.5.
+  same vertical center within 0.25.
 
 ## Outcome
 
