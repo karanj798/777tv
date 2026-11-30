@@ -1,6 +1,6 @@
 # Plan: app-managed active account state replaces the default profile
 
-Status: proposed (ASDF plan stage). Requested by Karan, 2026-11-30:
+Status: shipped (see Outcome at the end). Requested by Karan, 2026-11-30:
 "Instead of having a default profile, we should manage state in the app
 on which profile or account to use" — with stickiness across restarts
 explicitly confirmed ("Yes — sticky state across restarts").
@@ -209,3 +209,51 @@ here, same standing caveat as previous builds):
    VOD opens **B's** video club, not the old default's.
 4. Delete the current profile — Live/VOD entry falls back to the
    remaining profile; nothing dangles.
+
+## Outcome (2026-11-30)
+
+Shipped. Implementation bb9ee59 on `feature/app-managed-active-account`,
+security-nit fix f909ea1, review fix round c825796; merged to main as
+30ad1be and pushed. Failover spec amended (Amendment 5).
+
+- Consumer inventory: the plan's table held; the implementation also
+  found and updated three extra androidTest call sites
+  (`OptimizationRegressionTest`, `LiveNavigationTest`,
+  `SettingsNavigationTest:78`). Every `defaultProfile` /
+  `makeDefaultProfile` / `groupDefault` / `selectStartupActive`
+  reference is gone from main, test, and androidTest sources; the only
+  surviving reads of the legacy key are `Store.legacyDefaultProfileId()`
+  (raw JSON, bounded to 256 chars) and the RobustnessTest orphan-key
+  pin.
+- Tests: full pure-JVM suite 319 run / 46 failed, failure set
+  byte-identical to the environmental baseline; StalkerAccountsTest
+  40/40, StalkerAccountFailoverTest 30/30 — including the reversed
+  stickiness test, the previous-session-winner-serves-first test, the
+  three seeding tests plus the stale-entry seed test added in the fix
+  round, and the four `resolveEntryProfile` tests.
+- Reviews: @security-reviewer PASS (one defense-in-depth nit — the
+  256-char bound — fixed in f909ea1). @code-reviewer CHANGES REQUESTED
+  with no production blockers: one major androidTest coherence defect
+  (the startup test's SEARCH cold start asserted a current profile
+  nothing had established — setup now opens the profile), the seed's
+  stale-entry divergence (fixed to the membership test, mirroring
+  `ensureStartupActive`), and four minors (explicit open in
+  ProvisionProfileTest, PerformanceTest gate restored to "any stalker
+  profile", profiles focus follows `resolveEntryProfile`,
+  resetProviders ordering). Delta re-review: APPROVE, all six fixed,
+  no new defects.
+- Gates: "APK GATE: PASS" on the delivered APK. Class parity on
+  classes3.dex vs the previous build: 743 → 736 defined; the 7 absent
+  classes are all unreferenced compiler synthetics of the removed
+  code paths (the deleted constructor-default lambda, the "Set as
+  default" lambda, three d8 backports) — verified zero references in
+  the new dex; every other APK entry is CRC-identical to the previous
+  build.
+- APK: ~/workspace/777tv-0.14.1-dev.apk, 6,481,600 bytes, SHA-256
+  52ded6181e41c247926ed2df6b3e7c095430c7282fb4af0f1e38ed19cb730f5a.
+  Release v0.14.1-dev3 asset replaced (size + digest verified via gh)
+  with a notes update appended.
+- TV check for Karan: the four scenarios in the plan above (sticky
+  relaunch after a failover, no "Set as default" + "Current profile"
+  label, VOD opens the current profile's club, deleting the current
+  profile falls back cleanly).
