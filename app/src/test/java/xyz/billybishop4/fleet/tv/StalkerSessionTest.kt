@@ -385,10 +385,56 @@ class StalkerSessionTest {
         val (client, _) = client(portal)
         val p = provider()
         assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
-        portal.forcedBody = """{"js":"Error: Authorization failed. Please sign in again."}"""
+        // The phrase is JSON-escaped in the raw body, so the bare-body
+        // checks on the raw text cannot see it: only the envelope check
+        // on the decoded js string can classify this reply.
+        portal.forcedBody = """{"js":"Error: Authoriz\u0061tion failed. Please sign in again."}"""
         portal.forcedBodyUntilReauth = true
         assertEquals(2, client.vodList(p, "3", "*", 1).movies.size)
         assertEquals(2, portal.handshakes)
+    }
+
+    @Test fun `envelope text containing the denial phrase is a denial`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        // Escaped like the auth-phrase fixture above, so only the
+        // envelope check on the decoded js string can classify it.
+        portal.forcedBody = """{"js":"Error: Access den\u0069ed. Contact the provider."}"""
+        try { client.vodCategories(p); fail("Denied portal accepted") }
+        catch (e: UserMessage) { assertTrue(e.message.orEmpty().contains("denied access")) }
+        assertEquals(1, portal.handshakes)
+    }
+
+    @Test fun `json object without js quotes a snippet of itself`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.forcedBody = """{"error":"mystery shape"}"""
+        try { client.vodCategories(p); fail("Shapeless portal accepted") }
+        catch (e: UserMessage) {
+            val message = e.message.orEmpty()
+            assertTrue(message.contains("invalid response"))
+            assertTrue(message.contains("""Reply begins: "{"error":"mystery shape"}""""))
+        }
+        assertEquals(1, portal.handshakes)
+    }
+
+    @Test fun `the quoted snippet is capped at 120 characters`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider()
+        assertEquals(listOf("3"), client.vodCategories(p).map { it.id })
+        portal.forcedBody = "x".repeat(200)
+        try { client.vodCategories(p); fail("Junk portal accepted") }
+        catch (e: UserMessage) {
+            val message = e.message.orEmpty()
+            assertTrue(message.contains("x".repeat(120)))
+            assertTrue(!message.contains("x".repeat(121)))
+        }
+        assertEquals(1, portal.handshakes)
     }
 
     @Test fun `unrecognized junk body quotes a sanitized snippet of itself`() = runBlocking {

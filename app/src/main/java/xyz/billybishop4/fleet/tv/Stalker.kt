@@ -152,11 +152,11 @@ private fun replySnippet(normalizedBody: String): String {
         for (c in normalizedBody) {
             when {
                 c.isWhitespace() -> { if (!lastWasSpace) append(' '); lastWasSpace = true }
-                c.code < 0x20 || c.code == 0x7F -> { append('·'); lastWasSpace = false }
+                c.code < 0x20 || c.code in 0x7F..0x9F -> { append('·'); lastWasSpace = false }
                 else -> { append(c); lastWasSpace = false }
             }
         }
-    }.trim().take(REPLY_SNIPPET_CHARS)
+    }.trim().take(REPLY_SNIPPET_CHARS).dropLastWhile { it.isHighSurrogate() }
     return if (cleaned.isEmpty()) "" else " Reply begins: \"$cleaned\""
 }
 
@@ -317,13 +317,13 @@ class StalkerClient(
             // re-authentication cannot fix, so it surfaces as a message
             // instead. The comparison is tolerant of the byte shape
             // (case, trailing period, JSON-string quoting, BOM
-            // placement) but stays anchored to the whole body: the
-            // byte-exact match shipped 2026-11-28 let near-variants fall
-            // through to the generic invalid-response message with the
-            // dead token still cached. classifyBareBody therefore also
-            // accepts the phrases as substrings (after its HTML check)
-            // for the prefixed/suffixed shapes the anchored match still
-            // missed, and the generic message now quotes the reply.
+            // placement): the byte-exact match shipped 2026-11-28 let
+            // near-variants fall through to the generic invalid-response
+            // message with the dead token still cached, so
+            // classifyBareBody matches the phrases anchored to the
+            // whole body first and then as substrings (after its HTML
+            // check) for the prefixed/suffixed shapes, and the generic
+            // message now quotes the reply.
             if (action != "handshake") {
                 when (classifyBareBody(body)) {
                     BareBody.AUTH_FAILED -> throw ExpiredPortal()
