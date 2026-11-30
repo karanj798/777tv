@@ -25,11 +25,11 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
     private val vodCheckbox = CheckBox(a).apply {
         text = "Display VOD"; contentDescription = "Display VOD"; tag = "checkbox:Display VOD"
         textSize = 16f; background = a.focusBackground()
-        // Label and check tint must stay visible on the theme's focus
-        // fill (a white pill under TiviMate). Focused/pressed resolve to
-        // the theme's on-focus tokens; under Default focusText == WHITE
-        // and focusMuted == MUTED, so every state matches today's colors
-        // and the checked/unchecked tint semantics are unchanged.
+        // Label and check tint must stay visible on the focus fill.
+        // Focused/pressed resolve to the on-focus tokens
+        // (focusText == WHITE, focusMuted == MUTED), so every state
+        // matches the shipped colors and the checked/unchecked tint
+        // semantics are unchanged.
         val theme = ThemeState.current
         setTextColor(android.content.res.ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),

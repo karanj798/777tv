@@ -28,7 +28,6 @@ class MainActivity : ComponentActivity() {
     private val artworkDelegate = lazy { ArtworkLoader.get(this) }
     internal val artwork get() = artworkDelegate.value
     private var lastLarge: Boolean? = null
-    private var lastTheme: String? = null
     internal val posterPool = androidx.recyclerview.widget.RecyclerView.RecycledViewPool()
     private lateinit var root: FrameLayout
     private lateinit var chrome: LinearLayout
@@ -77,9 +76,9 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Force ViewModel creation before any view is built: FleetModel.init
-        // applies the stored theme to ThemeState, so root/chrome/errorRow
-        // below capture the correct skin on a cold start.
+        // Force ViewModel creation before any view is built, so the
+        // model's init (initial section routing) runs before the
+        // chrome below is constructed.
         @Suppress("UNUSED_EXPRESSION") model.preferences
         savedInstanceState?.getBundle("screen-states")?.let { saved -> saved.keySet().forEach { key -> saved.getParcelable<Parcelable>(key)?.let { states[key]=it } } }
         savedInstanceState?.getBundle("screen-focus")?.let { saved -> saved.keySet().forEach { key -> saved.getBundle(key)?.let { b ->
@@ -326,27 +325,7 @@ class MainActivity : ComponentActivity() {
     }
     internal fun render() {
         val route = model.route; val next = key(route)
-        // A theme flip (Settings only) rebuilds the screen and refreshes
-        // the chrome in place; ThemeState was already applied by the model.
-        val themeChanged = lastTheme != null && lastTheme != model.preferences.theme
-        if (themeChanged) {
-            lastTheme = model.preferences.theme
-            root.setBackgroundColor(INK)
-            errorRow.background = round(PANEL,radius=ThemeState.current.panelRadiusDp)
-            // The retry button is built once in onCreate; its quiet()
-            // background and action() text list hold colors resolved
-            // under the old theme, so rebuild and swap it in place.
-            val retryIndex = errorRow.indexOfChild(retry)
-            if (retryIndex >= 0) {
-                errorRow.removeViewAt(retryIndex)
-                retry = makeRetry()
-                errorRow.addView(retry, retryIndex, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
-            }
-            chrome.removeViewAt(0)
-            builtSections = emptyList()
-            chrome.addView(topBar(), 0, LinearLayout.LayoutParams(-1, dp(66)))
-        } else if (lastTheme == null) lastTheme = model.preferences.theme
-        val changed=screenKey!=next || screenRoute!=route || themeChanged
+        val changed=screenKey!=next || screenRoute!=route
         if (lastLarge != model.preferences.largePosters) { posterPool.clear(); lastLarge = model.preferences.largePosters }
         if (route is Route.Player) {
             if (changed) {

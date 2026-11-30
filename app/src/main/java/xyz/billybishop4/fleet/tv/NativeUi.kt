@@ -39,10 +39,10 @@ internal fun Context.focusBackground(prominent: Boolean = false) = StateListDraw
     addState(intArrayOf(), round(if (prominent) theme.prominentFill else theme.panel, radius = theme.rowRadiusDp))
 }
 /**
- * The shared list-surface focus drawable: focused rows get the theme's
- * row focus fill with its stroke (a capsule under TiviMate), selected
+ * The shared list-surface focus drawable: focused rows get the
+ * tokens' row focus fill with its stroke, selected
  * rows [selectedFill] (skipped when null), resting rows [restingFill]
- * at the theme's row radius. Replaces the repeated inline
+ * at the tokens' row radius. Replaces the repeated inline
  * StateListDrawable idiom at tabs, list rows and buttons.
  */
 internal fun Context.listFocusBackground(selectedFill: Int?, restingFill: Int) = StateListDrawable().apply {

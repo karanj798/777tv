@@ -82,6 +82,69 @@ class IconsTest {
     }
 
     /**
+     * The blank-player-icons regression, pinned at the data level:
+     * every icon must carry real geometry. The old runtime-inflated
+     * VectorDrawables "inflated" successfully with NO path data
+     * resolved at all; these assertions fail on any spec that is
+     * empty, token-poor, or confined to a degenerate sliver of the
+     * 24×24 viewport — the closest a pure-JVM test can get to "the
+     * drawable would paint nothing".
+     */
+    @Test fun `every icon spec carries non degenerate geometry`() {
+        val number = Regex("-?\\d+(\\.\\d+)?")
+        fun check(name: String, seekSeconds: Int) {
+            val specs = AppIcons.paths(name, seekSeconds)
+            assertTrue("$name has no path specs", specs.isNotEmpty())
+            for (spec in specs) {
+                val tokens = number.findAll(spec.pathData).map { it.value.toFloat() }.toList()
+                assertTrue("$name spec has too few coordinates: ${spec.pathData}", tokens.size >= 4)
+                val range = (tokens.maxOrNull() ?: 0f) - (tokens.minOrNull() ?: 0f)
+                assertTrue("$name spec is degenerate (range $range): ${spec.pathData}", range > 3f)
+            }
+        }
+        for (name in AppIcons.NAMES) check(name, 10)
+        for (seconds in listOf(5, 10, 15, 30)) { check("rewind", seconds); check("forward", seconds) }
+    }
+
+    /**
+     * Visible paint, pinned: fills are painted in the single opaque
+     * PAINT_COLOR and every stroke spec is opaque with a positive
+     * width. A transparent or zero-width paint is exactly how an icon
+     * with valid geometry still renders invisible.
+     */
+    @Test fun `every icon spec paints visibly`() {
+        assertEquals("icon paint must be fully opaque", 0xFF, AppIcons.PAINT_COLOR ushr 24)
+        for (name in AppIcons.NAMES) {
+            for (spec in AppIcons.paths(name)) {
+                val width = spec.strokeWidth
+                assertTrue("$name stroke width must be positive", width == null || width > 0f)
+            }
+        }
+        for (seconds in listOf(5, 10, 15, 30)) {
+            for (spec in AppIcons.paths("rewind", seconds) + AppIcons.paths("forward", seconds)) {
+                val width = spec.strokeWidth
+                assertTrue("skip $seconds stroke width must be positive", width == null || width > 0f)
+            }
+        }
+    }
+
+    /**
+     * The mechanism guard: Icons.kt must never return to runtime XML
+     * inflation. Platform drawable inflation resolves attributes by
+     * resource ID, which a text XmlPullParser cannot supply — every
+     * attribute silently failed to resolve and the icons shipped
+     * blank. If this test fails, the blank-icons bug is back.
+     */
+    @Test fun `icons are never inflated from runtime xml`() {
+        val root = listOf(File("app/src/main/java"), File("src/main/java"))
+            .firstOrNull { File(it, "xyz/billybishop4/fleet/tv/Icons.kt").exists() } ?: return
+        val text = File(root, "xyz/billybishop4/fleet/tv/Icons.kt").readText()
+        for (banned in listOf("VectorDrawable", "asAttributeSet", ".inflate(")) {
+            assertFalse("Icons.kt must not use $banned (blank-icons regression)", text.contains(banned))
+        }
+    }
+
+    /**
      * Source-level guard, run when the repo tree is locatable from the
      * working directory (the pure-JVM runner runs from the repo root;
      * Gradle runs from the module dir). Skips silently elsewhere.

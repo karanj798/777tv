@@ -65,29 +65,10 @@ internal class PosterCard(context: Context, private val loader: ArtworkLoader, p
         add(image, height = context.dp(widthDp * 3 / 2)); gap(6)
         label.maxLines = 1; label.ellipsize = TextUtils.TruncateAt.END; add(label); gap(4)
         setOnClickListener { title?.let { value -> open?.invoke(value) } }
-        setOnFocusChangeListener { _, _ -> applyFocusState() }
-        applyFocusState()
-    }
-    /**
-     * The poster-focus treatment beyond the ring: under TiviMate the
-     * focused poster is statically enlarged and its label goes bold
-     * white (muted at rest). Default's tokens (scale 1f, emphasis
-     * off) leave the card exactly as it shipped.
-     */
-    private fun applyFocusState() {
-        val theme = ThemeState.current
-        val focused = isFocused
-        image.scaleX = if (focused) theme.posterFocusScale else 1f
-        image.scaleY = if (focused) theme.posterFocusScale else 1f
-        if (theme.posterFocusEmphasis) {
-            label.typeface = if (focused) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
-            label.setTextColor(if (focused) theme.text else theme.muted)
-        }
     }
     fun bind(value: Title, click: (Title) -> Unit) {
         open = click; title = value; contentDescription = value.name; tag = "title:${value.key}"; label.text = value.name
         image.refreshDrawableState()
-        applyFocusState()
         loader.show(image, model.repository.artwork(value.poster), context.dp(widthDp), context.dp(widthDp * 3 / 2))
     }
     fun release() { image.dispose(); image.setImageDrawable(null); image.tag = null; title = null; open = null }
