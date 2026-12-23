@@ -131,6 +131,7 @@ class Store(context: Context) : ActiveAccountStore {
         }.generateKey()
     }
     @Suppress("DEPRECATION")
+    @Synchronized
     private fun legacyKey(alias: String): SecretKey = legacyKeys.getOrPut(alias) {
         val rsaAlias = "$alias-rsa"
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -143,6 +144,7 @@ class Store(context: Context) : ActiveAccountStore {
                     .setAlias(rsaAlias)
                     .setSubject(X500Principal("CN=$rsaAlias"))
                     .setSerialNumber(BigInteger.ONE)
+                    .setKeySize(2048)
                     .setStartDate(start).setEndDate(end)
                     .build())
             }.generateKeyPair()
@@ -158,8 +160,10 @@ class Store(context: Context) : ActiveAccountStore {
                 Base64.encodeToString(wrapAesKey(entry.certificate.publicKey, generated), Base64.NO_WRAP)).apply()
             generated
         }
+        require(raw.size == 32) { "wrapped key has unexpected length" }
         SecretKeySpec(raw, "AES")
     }
+    @Synchronized
     private fun deleteKey(alias: String) {
         KeyStore.getInstance("AndroidKeyStore").apply {
             load(null); deleteEntry(alias); deleteEntry("$alias-rsa")

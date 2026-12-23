@@ -9,6 +9,7 @@ import android.os.Build
 import android.text.Layout
 import android.text.BoringLayout
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.View
@@ -89,9 +90,16 @@ internal class LiveChannelRow(private val a: MainActivity,
             if(simple!=null)return if(previous is BoringLayout)
                 previous.replaceOrMake(text,paint,available,Layout.Alignment.ALIGN_NORMAL,1f,0f,simple,false,TextUtils.TruncateAt.END,available)
             else BoringLayout.make(text,paint,available,Layout.Alignment.ALIGN_NORMAL,1f,0f,simple,false,TextUtils.TruncateAt.END,available)
-            // StaticLayout.Builder is API 23+; the deprecated constructor
-            // (API 1) with the same parameters covers API 22. Single line,
-            // ellipsized, no extra padding — same rendering contract.
+            // StaticLayout.Builder is API 23+. Keep it there (maxLines=1
+            // is load-bearing for long RTL/emoji names); below 23 the
+            // deprecated constructor (API 1) is the fallback — it cannot
+            // cap lines, so wrappable non-boring text may wrap on API 22
+            // only. New-device cosmetic, no 24+ change.
+            if (Build.VERSION.SDK_INT >= 23) {
+                return StaticLayout.Builder.obtain(text,0,text.length,paint,available)
+                    .setMaxLines(1).setEllipsize(TextUtils.TruncateAt.END).setIncludePad(false)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL).setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR).build()
+            }
             @Suppress("DEPRECATION")
             return StaticLayout(text,0,text.length,paint,available,
                 Layout.Alignment.ALIGN_NORMAL,1f,0f,false,TextUtils.TruncateAt.END,available)

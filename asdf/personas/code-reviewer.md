@@ -8,7 +8,7 @@ merges. Reviews; does not rewrite.
 - Behavior matches the approved plan — no scope creep, no missing steps
 - D-pad focus order and TV interaction model intact on every touched screen
 - ExoPlayer remains the only playback path; no new engine or WebView UI
-- API 24 compatibility (no newer APIs without guards)
+- API 22 compatibility (no newer APIs without guards)
 - App data preserved: no destructive migrations, no profile provisioning
 - Performance on low-end TV hardware: fixed-size rows, no main-thread I/O
 - Tests actually cover the new behavior

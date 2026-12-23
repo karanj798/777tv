@@ -117,16 +117,18 @@ Inertness argument per change (API 24+ behavior):
 4. PosterCard: focus ring moves from ImageView.foreground (23+) to
    a FrameLayout wrapper's foreground (API 1) with the identical
    StateListDrawable and duplicate-parent-state. Mechanism changes
-   on 24+ too; geometry identical (wrapper fills the same slot).
-   Flagged for code review.
+   on 24+ too; bounds identical (wrapper fills the same slot), with
+   one sub-stroke-width difference: the ring is no longer shaved by
+   the ImageView's clipToOutline at corner diagonals (code review).
 5. PlayerControls layer height/gravity: `SDK_INT >= 23` guard, body
    unchanged — inert on 24+.
-6. StaticLayout: Builder (23+) replaced by deprecated constructor
-   (API 1) on all versions, same parameters (maxLines 1 via
-   ellipsize+width, includePad false, ALIGN_NORMAL). Text direction
-   heuristic FIRSTSTRONG_LTR is dropped (constructor uses default
-   bidi handling) — only affects non-boring (emoji/RTL) channel
-   names; flagged for code review.
+6. StaticLayout: Builder kept behind `SDK_INT >= 23` (byte-identical
+   on 24+; maxLines=1 is load-bearing for long RTL/emoji names and
+   ellipsize alone does not cap lines — code-review blocker, fixed).
+   Below 23 the deprecated constructor (API 1) is the fallback; it
+   shares the FIRSTSTRONG_LTR heuristic but cannot cap lines, so
+   wrappable non-boring text may wrap on API 22 only (cosmetic,
+   new-device-only).
 7. minSdk 24→22, leanback required true→false: manifest-only; no
    runtime behavior change on any device. Leanback false can only
    widen install eligibility.
@@ -143,3 +145,15 @@ security review to audit.
 Test evidence: combined+main compile clean; 377 tests run, 46
 failures, failure set byte-identical to the previous build's
 baseline (diff empty); +2 LegacyKeyWrapTest passing.
+
+
+## Review round
+
+@code-reviewer: CHANGES REQUESTED (1 blocker — StaticLayout
+maxLines, fixed as above; minors: poster ring corner clip,
+legacyKeys thread-safety, main-thread RSA cost, persona checklist).
+@security-reviewer: PASS (0 blockers; minors: explicit RSA key
+size, unwrapped-length validation, synchronized cache). All minors
+folded in except main-thread RSA cost (accepted, one-time) and the
+permission-predicate test (predicate is a one-line SDK_INT check;
+the guard branch is covered by review, wrap logic by unit test).
