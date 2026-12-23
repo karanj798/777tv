@@ -185,4 +185,37 @@ standing behavioral gate.
 
 ## Outcome
 
-(To be filled after merge.)
+SHIPPED 2026-12-22. Plan @70d57e4; implementation 38388cb on
+`feature/stbemu-import-consistency-check`; review fix round 3bd7d20;
+snippet-marker sharing af9cc48; merged to main @84d98f6 and pushed.
+
+As built, per plan: `StbEmuConsistency.kt` (pure check + verdict and
+Verify-outcome wording + report types); preview rows carry their
+source draft; `wireIdentity()` extracted as the single identity-map
+construction site (trims exactly as `validatedPortal` does, so the
+check compares literally what the session sends); report built in
+`importStbEmu()` from a fresh `Store.providers()` read-back;
+`StalkerClient.verifyIdentity` fresh-session single attempt (never
+cached, `ExpiredPortal` → `PortalAuthFailedException`);
+`Repository.verifyIdentity` bypasses `stalkerOp` entirely; Verify
+behind the shared `confirm()` session-takeover warning, one at a
+time, in-place entry updates so focus is never stolen.
+
+Reviews: @code-reviewer changes-requested (minor) and
+@security-reviewer FAIL (UserMessage reply-snippet passthrough could
+surface raw portal text in the report) → fix round (snippet strip,
+Authorization-header cache test, exact wire map) → delta re-reviews
+Approve/PASS → shared `REPLY_SNIPPET_MARKER` constant closing both
+reviewers' fragility note → final delta Approve/PASS. Accepted as
+designed: read-back decrypt on the main thread (bounded, same path
+as the existing encrypt write), Verify holding the operations mutex,
+report surviving provider reset (Verify reports the profile no
+longer exists).
+
+Tests: 375 run / 46 failures, set-identical to the environmental
+baseline (+15 consistency, +5 session verify tests). APK:
+[777tv-0.14.1-dev.apk](sandbox://workspace/777tv-0.14.1-dev.apk)
+6,530,728 bytes, SHA-256 63333290…; defined-class parity 0 removed /
+13 added (feature classes only); **APK GATE: PASS**; dev3 release
+asset replaced and size-verified, notes appended. Karan's TV check
+(above) remains the behavioral gate.
