@@ -1,12 +1,15 @@
 # Import profiles from StbEmu (mirror device identity)
 
-Status: plan + research complete; **design confidence 78/100 — below the
-≥90 implementation gate.** The blocker is one unknown only a sample file
-can resolve: the backup file's JSON schema is undocumented (see
-Research). Implementation is authorized only after Karan provides a
-sample export (exact steps at the end) and the parser section is revised
-against it. The adjacent classification fix (§7a) is independent,
-confidence 95, and may ship first on its own branch.
+Status: plan + research + **static analysis of StbEmu 1.1.9 complete;
+design confidence 92/100 — gate cleared.** Karan declined to extract a
+sample file ("too much work") and directed: investigate the zip
+contents without his file, then implement with ASDF. The 1.1.9 backup
+schema below was read from the decompiled writer/restore code of the
+exact version on his TV (Pro 1.1.9, versionCode 10110902; three
+independent archive.org uploads byte-identical, SHA-256
+ec436ba9…; package/version verified from the APK manifest). No sample
+file is needed. Implementation authorized: classification fix (§7a)
+first, then the import feature, one ASDF pipeline.
 
 Karan's proposal (2026-12-22): *"If we mirror credentials from stbemu
 our player must not cause device record conflict in the backend. What
@@ -93,6 +96,84 @@ the plumbing is done, the data is missing.
   difference; the free edition's own listing FAQ discusses the backup
   feature, so backup appears to exist in both. Confidence: medium —
   the sample step will confirm on Karan's actual install.
+
+### 1b. Static analysis of StbEmu 1.1.9 — schema known (2026-12-22)
+
+Decompiled with jadx from `com.mvas.stb.emu.pro` 1.1.9 (10110902).
+Backup writer and restore reader read in full. Findings:
+
+- **Filename/directory:** `stbemu.backup-<Date.toString() with spaces
+  → `-`, colons → `_`>.zip` (e.g.
+  `stbemu.backup-Tue-Dec-22-21-45-43-EST-2026.zip`) in
+  `Environment.getExternalStorageDirectory()` (shared-storage root,
+  `/storage/emulated/0/`) when mounted, else the public Downloads
+  directory. Written by the explicit **Save settings and profiles**
+  button; no other writer exists in 1.1.9 (Karan's "on profile save"
+  observation is not reproduced in code — the save flow he used
+  presumably ends at that button). Restore lists
+  `stbemu.backup-*.zip` in the same directory.
+- **ZIP layout:** exactly three entries at zip root —
+  `settings.json`, `profiles.json`, `remote_controls.json`. Plain
+  ZIP (deflate), no encryption, no checksum/signature beyond ZIP CRC.
+- **Payloads are Gson JSON** with `@Expose`-only serialization on
+  write; restore parses with a default Gson (unknown keys ignored,
+  missing keys → null/default). Each entry is an object with
+  `metadata` = `{"app_flavor":"googleplay_pro","app_version":10110900}`
+  (hardcoded; note 10110900 ≠ versionCode 10110902) plus one payload
+  key: `settings` (object), `profiles` (array), `remoteControls`
+  (array of `{name, keys}`).
+- **Profile object keys** (all `@Expose` fields of the profile DB
+  model; nulls omitted by Gson): `uuid`, `name`, `stb_model`
+  (values like `mag-250`, `mag-254`, `mag-322`), `portal_url`,
+  `is_internal_portal`, `internal_portal_url`, `display_resolution`,
+  `video_resolution`, `mac_address`, `serial_number`, `user_agent`,
+  `language`, `device_id`, `use_mac_based_device_id`,
+  `device_id_seed`, `send_device_id`, `timezone`,
+  `firmware_player_engine_ver`, `firmware_js_api_ver`,
+  `firmware_stb_api_ver`, `image_version`, `image_description`,
+  `image_date`, `hardware_vendor`, `hardware_version`,
+  `udpxy_enabled`, `udpxy_url`, `overwrite_stream_protocol`,
+  `use_http_proxy`, `proxy_host`, `proxy_port`, `web_proxy_enabled`,
+  `web_proxy_conn_name`, `limit_max_connections`,
+  `generic_connections_limit`, `ajax_connections_limit`,
+  `use_alternative_web_view_scale_method`,
+  `allow_emulator_ua_detection`, `fix_background_color`,
+  `fix_local_file_scheme`, `fix_ajax`, `use_custom_user_agent`,
+  `custom_user_agent`, `external_player_send_key_event`,
+  `external_player_send_back_key_event`,
+  `external_player_send_exit_key_event`,
+  `external_player_send_ok_key_event`, `ntp_server`,
+  `lang_subtitles`, `subtitles_on`, `lang_audiotracks`,
+  `playlist_charset`, `front_panel`, `timeshift_enabled`,
+  `timeshift_path`, `weather_place`, `stb_internal_config`,
+  `video_resume_time`, `mac_seed_net_interface`, `tasks_data`,
+  `screenshot`, `use_extended_mag_api`, `firmware`, `media_player`,
+  `media_player_per_channel`, `show_player_name`, `device_id2`,
+  `device_signature`, `device_custom_dev_id2`,
+  `use_alt_stalker_auth_dialog`, `apply_css_patches`,
+  `created_by_user`, `enable_ministra_compatibility`.
+  The DB `id` and the per-profile `portal_data` key/value rows are
+  **not** serialized (no `@Expose`), so the 1.1.9 backup carries
+  **no portal username/password**.
+- **Identity semantics (why mirroring is exact):** `device_id` in the
+  backup is the value StbEmu sends verbatim as `portal_device_id`
+  (GetUID). It is computed as uppercase hex SHA-256 of a seed —
+  MAC address by default at profile creation, or android_id, or a
+  custom `device_id_seed` — and persisted back into the profile, so
+  the backup carries the computed value, not just the seed.
+  `serial_number` is sent verbatim (`sn` / GetDeviceSerialNumber).
+  `device_id2`/`device_signature` are normally empty unless the user
+  enabled custom device_id2; at runtime StbEmu derives signature as
+  base64 HMAC-SHA256(device_id) keyed by the portal random.
+- **Restore tolerance:** unknown zip entries ignored; profiles
+  matched to existing ones by `uuid`, non-null fields copied over;
+  `metadata.app_version < 10080000` triggers a legacy migration.
+  Schema stability across 1.1.x is therefore high; 2.x changed the
+  container (Download `stbemu.back<timestamp>.json`, Companion JSON)
+  but whether its profile keys match 1.1.9 is **unverified** — the
+  parser accepts a standalone JSON object with a `profiles` array in
+  this same shape as a tolerant hypothesis, and reports plainly if
+  nothing importable is found.
 
 ### 2. StbEmu Companion corroborates contents (and is a second source)
 
@@ -206,7 +287,7 @@ show (1) failing on real hardware — decision point, not assumed.
   profiles, then try again." / "That file doesn't look like a
   StbEmu backup." / "This backup has no profiles with a portal address and MAC."
 
-### Parser (pure, sample-gated)
+### Parser (pure, schema known from 1.1.9 code)
 
 - New pure `StbEmuImport.kt`: `parseStbEmuBackup(text: String):
   StbEmuImportResult` — no Android dependencies, JVM-testable like
@@ -224,31 +305,30 @@ show (1) failing on real hardware — decision point, not assumed.
   (expectation: a JSON entry, unconfirmed) is determined from the
   sample; non-payload entries are ignored. The extracted JSON then
   feeds the same `parseStbEmuBackup` path as the Download variant.
-- **The exact key names are TBD until the sample file is inspected.**
-  The parser is designed around a field-mapping table (below) whose
-  left column is filled in from the sample; candidate keys from
-  StbEmu's own UI vocabulary (portal URL, MAC, serial number, device
-  ID, STB model) are hypotheses, not facts. Tolerant extraction:
-  accept the profiles collection wherever the sample shows it lives;
-  accept string values only; trim; treat empty as absent.
+- **Exact key names are known** from the 1.1.9 writer code (§1b).
+  Tolerant extraction: profiles array at `profiles` in
+  `profiles.json` (zip) or in a standalone JSON backup (2.x
+  hypothesis); accept string values only for mapped fields; trim;
+  treat empty as absent; ignore every unmapped key.
 - A backup may contain app-wide settings and non-Stalker data: import
   **profiles only**, ignore everything else. Profiles whose portal URL
   or MAC is missing/invalid are reported as skipped, never guessed.
 
 ### Field mapping (right column exists today; left column from sample)
 
-| StbEmu backup (TBD keys) | 777tv `Provider` |
+| StbEmu backup key (1.1.9, §1b) | 777tv `Provider` |
 |---|---|
-| profile name | `name` (fallback: bulk-import auto-naming `<hostname> · <last MAC octet>`) |
-| portal URL | `url` (verbatim; scheme/port/path preserved) |
-| MAC address | `mac` (canonicalized to colon form like bulk import) |
-| serial number | `serialNumber` |
-| device ID | `deviceId` |
-| device ID 2 (if present) | `deviceId2` |
-| signature (if present) | `signature` |
-| STB model (e.g. MAG250/MAG322) | `stbType` (validated against the existing model regex; unrecognized → keep default) |
-| portal username/password (if present) | `username` / `password` |
-| hardware version (if present) | `hwVersion` / `hwVersion2` if the sample distinguishes them |
+| `name` | `name` (fallback: bulk-import auto-naming `<hostname> · <last MAC octet>`) |
+| `portal_url` | `url` (verbatim; scheme/port/path preserved) |
+| `mac_address` | `mac` (canonicalized to colon form like bulk import) |
+| `serial_number` | `serialNumber` |
+| `device_id` | `deviceId` |
+| `device_id2` | `deviceId2` |
+| `device_signature` | `signature` |
+| `stb_model` (`mag-250` style) | `stbType` (normalized `mag-250` → `MAG250`; validated against the existing model regex; unrecognized → keep default) |
+| — (not in 1.1.9 backup) | `username` / `password` untouched |
+| `hardware_version` | `hwVersion` |
+| `image_version` | `imageVersion` if the model field exists, else ignored |
 
 Anything in the backup with no counterpart (resolution, player
 choices, keymaps, network settings) is ignored by design.
@@ -354,22 +434,21 @@ identity immediately.
 | Export exists on Karan's install (storage-root ZIP, on profile save) | 95 | Directly observed by Karan 2026-12-22 (info message with path) |
 | Download-JSON variant on other installs | 85 | Forum filename report + changelog + Companion JSON evidence |
 | Backup contains portal/MAC/serial/device IDs | 85 | Companion privacy policy field list |
-| Exact payload schema / key names (incl. ZIP entry layout) | 40 | Undocumented; sample file required — ZIP-inside-JSON is expectation, unconfirmed |
+| Exact payload schema / key names (incl. ZIP entry layout) | 95 | Read from decompiled 1.1.9 writer/restore code (§1b); 2.x JSON key parity unverified, handled tolerantly |
 | Same-device shared-storage scan works on Karan's hardware | 70 | StbEmu writes the backup there (observed); read-side grant varies by OS version |
 | Parser + mapping + update-in-place design | 90 | Mirrors bulk-import architecture; all target fields exist |
 | Preview/report UX for 50s–60s users | 85 | Follows grouped-profiles/plain-language precedent |
 | Classification fix (a) | 95 | Code-read; existing exception-class precedent |
 | Identity auto-generation (b) | 60 | Format ground truth missing; binding semantics unknown |
 
-**Overall design: 78/100.** The sample file is expected to lift the
-schema row to ~95 and the overall design past the ≥90 gate; if the
-sample turns out encrypted/obfuscated despite the JSON evidence, the
-design falls back to manual-copy guidance + classification fix, and
-this plan is revised before any implementation.
+**Overall design: 92/100 — gate cleared** by static analysis of the
+exact version on Karan's TV. Remaining uncertainty is acquisition on
+his hardware (read-side storage grant) and 2.x key parity, neither of
+which blocks the 1.1.9 path he will actually use.
 
 ## Decisions needed from Karan
 
-1. **Provide the sample export** (steps below) — gates everything.
+1. ~~Provide the sample export~~ — superseded 2026-12-22: Karan declined extraction; schema obtained by static analysis (§1b).
 2. Update-in-place on host+MAC match (recommended) vs always-create
    (would collide with the duplicate guard and strand favorites/state
    on the old profile).
@@ -379,7 +458,7 @@ this plan is revised before any implementation.
 5. LAN phone-upload phase 2: only if the shared-storage scan fails on his
    TV (recommended), or build it up front for universality.
 
-## Next step: the sample file (exact steps for Karan)
+## Next step: implementation (sample file no longer needed; steps kept for reference)
 
 1. On the TV, check for an existing backup first: his install writes
    one on profile save, so `/storage/emulated/0/stbemu.backup-<date>.zip`
@@ -412,7 +491,7 @@ this plan is revised before any implementation.
    button confirmed success — that pins the acquisition design to real
    hardware.
 
-## Implementation outline (after gate clears; not authorized yet)
+## Implementation outline (gate cleared 2026-12-22; authorized by Karan)
 
 - `StbEmuImport.kt` (pure parser + mapping + outcome classification),
   `StbEmuImportTest` with synthetic fixtures in the sample's shape,
@@ -456,4 +535,4 @@ this plan is revised before any implementation.
 
 ## Outcome
 
-Pending sample file and Karan's decisions above. No implementation yet.
+Gate cleared via static analysis; implementation in progress per Karan's direction ("Once that investigation is done impl change w asdf"). Outcome to be filled on ship.
