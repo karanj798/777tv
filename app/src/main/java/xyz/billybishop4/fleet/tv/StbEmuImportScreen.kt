@@ -64,20 +64,35 @@ internal class StbEmuImportSection(private val a: MainActivity) {
     }
 
     private fun findBackup() {
-        val bytes = findStbEmuBackupBytes()
-        if (bytes != null) {
-            m.previewStbEmuBackup(bytes); update(); return
-        }
+        // Storage scan + read off the main thread: shared storage on
+        // low-end TV hardware can be slow, and the file is capped.
+        Thread {
+            val bytes = findStbEmuBackupBytes()
+            a.runOnUiThread {
+                if (bytes != null) {
+                    m.previewStbEmuBackup(bytes); update()
+                } else requestPermissionThenRetry()
+            }
+        }.start()
+    }
+
+    private fun requestPermissionThenRetry() {
         // Nothing readable yet: on older Android/Fire OS the scan
         // needs the legacy storage permission — ask in context, then
         // look again. Newer systems block the scan outright; the
         // picker and paste paths below are the way there.
         if (stbEmuStoragePermissionApplies() && !stbEmuStoragePermissionGranted(a)) {
             a.requestStbEmuStoragePermission { granted ->
-                val retry = if (granted) findStbEmuBackupBytes() else null
-                if (retry != null) m.previewStbEmuBackup(retry)
-                else m.stbEmuAcquisitionFailed(notFoundMessage())
-                update()
+                if (!granted) {
+                    m.stbEmuAcquisitionFailed(notFoundMessage()); update()
+                } else Thread {
+                    val retry = findStbEmuBackupBytes()
+                    a.runOnUiThread {
+                        if (retry != null) m.previewStbEmuBackup(retry)
+                        else m.stbEmuAcquisitionFailed(notFoundMessage())
+                        update()
+                    }
+                }.start()
             }
             return
         }

@@ -260,6 +260,12 @@ class StbEmuImportTest {
         assertEquals(0, preview.importable)
     }
 
+    @Test fun `control characters are stripped from profile names`() {
+        val json = backup(
+            """{"name":"Ho\nme\u0007","portal_url":"http://portal.example/","mac_address":"00:1A:79:00:00:01"}""")
+        assertEquals("Home", parseStbEmuBackup(json).drafts.single().name)
+    }
+
     @Test fun `update for a vanished profile is dropped on apply`() {
         val existing = Provider(
             "keep-me", "Living room", "http://portal.example/",

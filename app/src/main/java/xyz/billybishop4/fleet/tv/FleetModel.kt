@@ -722,6 +722,8 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     /** The StbEmu import preview awaiting the user's Import tap, and the plain-language status/report beside it. */
     var stbEmuPreview by state<StbEmuImportPreview?>(null); private set
     var stbEmuStatus by state<String?>(null); private set
+    /** The parsed backup behind the preview, kept in memory only so Import can re-classify against the then-current profiles; cleared with the preview. */
+    private var stbEmuParse: StbEmuImportParse? = null
 
     /**
      * Previews an acquired StbEmu backup (either variant's bytes, or
@@ -739,6 +741,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val preview = previewStbEmuImport(parse, providers) { UUID.randomUUID().toString() }
+        stbEmuParse = parse
         stbEmuPreview = preview
         stbEmuStatus = preview.fatal
     }
@@ -747,7 +750,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     fun stbEmuAcquisitionFailed(message: String) { stbEmuStatus = message }
 
     /** Drops any unapplied preview (leaving the import section); an applied import's report stays until the next preview. */
-    fun clearStbEmuPreview() { stbEmuPreview = null }
+    fun clearStbEmuPreview() { stbEmuPreview = null; stbEmuParse = null }
 
     /**
      * Applies the previewed StbEmu import in one providers write:
@@ -759,7 +762,13 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
      * all. No network calls: Test connection is the user's next step.
      */
     fun importStbEmu() {
-        val preview = stbEmuPreview ?: return
+        if (stbEmuPreview == null) return
+        // Re-classify against the current profiles: if they changed
+        // since the preview (a bulk import in the same form, a
+        // delete), the applied outcome is the fresh classification,
+        // never a stale snapshot that could duplicate an account.
+        val preview = stbEmuParse?.let { previewStbEmuImport(it, providers) { UUID.randomUUID().toString() } }
+            ?: stbEmuPreview ?: return
         if (providerStorageError) {
             stbEmuStatus = "Saved providers could not be decrypted. Reset provider storage in Settings before adding a provider."
             return
@@ -787,7 +796,7 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
             else -> old
         })
         if (!hadProfiles) added.firstOrNull()?.let { currentProfileId = it.provider.id }
-        stbEmuPreview = null
+        stbEmuPreview = null; stbEmuParse = null
         stbEmuStatus = buildString {
             append("Imported from StbEmu: ")
             append(if (added.size == 1) "1 new profile" else "${added.size} new profiles")

@@ -132,7 +132,9 @@ fun parseStbEmuBackup(text: String): StbEmuImportParse {
         // String values only: a number/boolean/object where a mapped
         // field belongs is treated as absent, never coerced.
         fun field(key: String): String = (entry.opt(key) as? String)?.trim().orEmpty()
-        val name = field("name")
+        // The name is displayed and stored; control characters
+        // (including newlines) have no place in it.
+        val name = field("name").filter { !it.isISOControl() }.trim()
         val url = field("portal_url")
         val mac = field("mac_address")
         val mapped = listOf(
