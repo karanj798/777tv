@@ -41,8 +41,11 @@ class StalkerSessionTest {
         /** Every call fails at transport level, as an unreachable portal does. */
         var unreachable = false
         val queries = CopyOnWriteArrayList<Map<String, String>>()
+        /** The Authorization header of every call, in order (null when none was sent). */
+        val authorizations = CopyOnWriteArrayList<String?>()
 
         override suspend fun text(url: String, method: String, timeout: Int, headers: Map<String, String>): String {
+            authorizations += headers["Authorization"]
             if (unreachable) throw java.io.IOException("unreachable")
             val params = url.substringAfter('?', "").split('&').filter { it.isNotEmpty() }.associate {
                 val parts = it.split('=', limit = 2)
@@ -499,9 +502,13 @@ class StalkerSessionTest {
         assertEquals("SYNTHSERIAL01", profile["sn"])
         assertEquals("AAAA1111BBBB2222", profile["device_id"])
         // The cached session was neither evicted nor replaced: the
-        // next operation reuses it without another handshake.
-        client.probe(p)
+        // next data call still carries the ORIGINAL session's token
+        // (token-1 from the probe), with no new handshake. A verify
+        // that inserted its session would show token-2 here; one that
+        // evicted would handshake a third time.
+        client.vodCategories(p)
         assertEquals(2, portal.handshakes)
+        assertEquals("Bearer token-1", portal.authorizations.last())
     }
 
     @Test fun `verify profile rejection is a single attempt`() = runBlocking {

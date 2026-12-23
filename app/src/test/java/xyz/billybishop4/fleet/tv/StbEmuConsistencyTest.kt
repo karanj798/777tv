@@ -143,6 +143,13 @@ class StbEmuConsistencyTest {
             wireIdentity(expected()),
         )
         assertEquals(emptyMap<String, String>(), wireIdentity(Provider("x", "X", "http://portal.example/")))
+        // Trimmed exactly as validatedPortal + the wire would send:
+        // padded values present trimmed, whitespace-only presents absent.
+        assertEquals(
+            mapOf("sn" to "SYNTHSERIAL01"),
+            wireIdentity(Provider("x", "X", "http://portal.example/",
+                serialNumber = "  SYNTHSERIAL01  ", deviceId = "   ")),
+        )
     }
 
     @Test fun `verdict wording for every branch`() {
@@ -185,5 +192,17 @@ class StbEmuConsistencyTest {
             stbEmuVerifyOutcomeText(UserMessage("No Stalker API was found at this portal address.")))
         assertEquals("Couldn't reach the portal. Check the connection and try again.",
             stbEmuVerifyOutcomeText(IOException("boom")))
+    }
+
+    @Test fun `verify outcome never carries a raw portal reply snippet`() {
+        // The invalid-response errors append up to 120 chars of the
+        // raw portal body; an echoing portal could put imported
+        // identity values in it. The report must never show it.
+        val outcome = stbEmuVerifyOutcomeText(UserMessage(
+            "The portal returned an invalid response. Check the portal address. " +
+                "Reply begins: \"sn=SYNTHSERIAL01 device_id=AAAA1111BBBB2222\""))
+        assertEquals("The portal returned an invalid response. Check the portal address.", outcome)
+        assertFalse(outcome.contains("SYNTHSERIAL01"))
+        assertFalse(outcome.contains("Reply begins"))
     }
 }

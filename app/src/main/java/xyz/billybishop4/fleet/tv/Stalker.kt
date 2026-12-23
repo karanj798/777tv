@@ -183,15 +183,18 @@ private fun replySnippet(normalizedBody: String): String {
 
 /**
  * The device-identity parameters a profile presents in `get_profile`
- * (and, for device_id/device_id2, in `do_auth`): non-blank values
- * only, exactly as sent on the wire. The single construction site —
- * the session sends this map and the post-import consistency check
- * compares against it, so the two can never drift.
+ * (and, for device_id/device_id2, in `do_auth`): trimmed, non-blank
+ * values only, exactly as sent on the wire (the session's provider
+ * has already been through [validatedPortal], which trims; trimming
+ * here too makes the map exact for any profile). The single
+ * construction site — the session sends this map and the post-import
+ * consistency check compares against it, so the two can never drift.
  */
 internal fun wireIdentity(p: Provider): Map<String, String> = mapOf(
-    "sn" to p.serialNumber, "device_id" to p.deviceId, "device_id2" to p.deviceId2,
-    "signature" to p.signature, "hw_version_2" to p.hwVersion2, "pin" to p.pin,
-).filterValues { it.isNotBlank() }
+    "sn" to p.serialNumber.trim(), "device_id" to p.deviceId.trim(),
+    "device_id2" to p.deviceId2.trim(), "signature" to p.signature.trim(),
+    "hw_version_2" to p.hwVersion2.trim(), "pin" to p.pin.trim(),
+).filterValues { it.isNotEmpty() }
 
 /**
  * Portal operations share one authenticated session per provider, cached in

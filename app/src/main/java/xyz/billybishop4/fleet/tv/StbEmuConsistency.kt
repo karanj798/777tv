@@ -145,9 +145,14 @@ fun stbEmuVerifyOutcomeText(error: Exception?): String = when (error) {
         "The portal is rate-limiting sign-ins. Wait a bit and try again."
     else "The portal answered with an error. Try again."
     is SocketTimeoutException -> "The portal took too long to answer. Try again."
-    // Already plain language ("No Stalker API was found…", username
-    // and password required, invalid response, …).
-    is UserMessage -> error.message.orEmpty().ifBlank { "Couldn't verify this profile. Try again." }
+    // Plain-language messages ("No Stalker API was found…", username
+    // and password required, …) pass through — but never the raw
+    // portal-reply snippet the invalid-response errors append: the
+    // report names fields only, and an echoing portal body could
+    // carry imported identity values back into it.
+    is UserMessage -> error.message.orEmpty()
+        .substringBefore(" Reply begins: \"").trim()
+        .ifBlank { "Couldn't verify this profile. Try again." }
     else -> "Couldn't reach the portal. Check the connection and try again."
 }
 
