@@ -157,3 +157,24 @@ size, unwrapped-length validation, synchronized cache). All minors
 folded in except main-thread RSA cost (accepted, one-time) and the
 permission-predicate test (predicate is a one-line SDK_INT check;
 the guard branch is covered by review, wrap logic by unit test).
+
+## Outcome
+
+SHIPPED 2026-12-23. Merge `64c1718` on main, pushed. Reviews:
+@code-reviewer CHANGES REQUESTED (StaticLayout blocker) → fix
+`45c55be` → delta APPROVE; @security-reviewer PASS (minors folded
+into the same fix commit). Tests: 377 run / 46 failures, failure
+set byte-identical to baseline. Packaging: full re-dex of app +
+libraries at exact shipped versions (Gradle dependencies report)
+with D8 8.10.9 (build-tools 36, fetched via curl; build-tools 34's
+D8 NPEs on current library class files) at `--min-api 22` → dex
+035; defined-class parity 12,043 → 12,176 (removed 9 renamed
+desugar synthetics, added 141 desugar synthetics + StoreKt, zero
+real removals); binary manifest patch (minSdk 24→22, leanback
+required true→false) verified via aapt2 xmltree; v1+v2+v3 signing,
+persistent cert. APK GATE: PASS; badging `minSdkVersion:'22'`;
+7,423,540 bytes, SHA-256 `c5f9a14f…`; dev3 asset replaced and
+size-verified, notes appended. FrameLayout.setForeground owner and
+StaticLayout.Builder.obtain presence verified in the shipped dex.
+TV check owed on Karan's Fire OS 5 device (install, profile
+save/restart persistence, playback, StbEmu scan, LE-https endpoints).
