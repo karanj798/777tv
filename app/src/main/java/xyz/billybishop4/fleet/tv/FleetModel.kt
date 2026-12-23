@@ -52,6 +52,7 @@ sealed interface Route {
     data class Detail(val title: Title, val episode:Episode?=null) : Route
     data class Sources(val title: Title, val episode: Episode? = null) : Route
     data object AddProvider : Route
+    data object StbEmuImport : Route
     data class EditProvider(val provider: Provider) : Route
     data object Settings : Route
     data object Addons : Route
@@ -716,6 +717,87 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         importStatus = buildString {
             append(if (added.size == 1) "Imported 1 account." else "Imported ${added.size} accounts.")
             problems.forEach { append('\n').append(it) }
+        }
+    }
+    /** The StbEmu import preview awaiting the user's Import tap, and the plain-language status/report beside it. */
+    var stbEmuPreview by state<StbEmuImportPreview?>(null); private set
+    var stbEmuStatus by state<String?>(null); private set
+
+    /**
+     * Previews an acquired StbEmu backup (either variant's bytes, or
+     * pasted JSON text) against the saved profiles: parse, validate,
+     * classify new/update/skip. Nothing is written and no network is
+     * touched; [importStbEmu] applies the preview the user confirmed.
+     * The raw backup is not kept — only the classified preview rows.
+     */
+    fun previewStbEmuBackup(bytes: ByteArray) = previewStbEmu(parseStbEmuBackupBytes(bytes))
+    fun previewStbEmuBackupText(text: String) = previewStbEmu(parseStbEmuBackup(text))
+    private fun previewStbEmu(parse: StbEmuImportParse) {
+        if (providerStorageError) {
+            stbEmuPreview = null
+            stbEmuStatus = "Saved providers could not be decrypted. Reset provider storage in Settings before adding a provider."
+            return
+        }
+        val preview = previewStbEmuImport(parse, providers) { UUID.randomUUID().toString() }
+        stbEmuPreview = preview
+        stbEmuStatus = preview.fatal
+    }
+
+    /** A plain-language acquisition failure (no backup found, picker cancelled): shown beside the import section, preview untouched. */
+    fun stbEmuAcquisitionFailed(message: String) { stbEmuStatus = message }
+
+    /** Drops any unapplied preview (leaving the import section); an applied import's report stays until the next preview. */
+    fun clearStbEmuPreview() { stbEmuPreview = null }
+
+    /**
+     * Applies the previewed StbEmu import in one providers write:
+     * matched profiles update identity in place (same id — current
+     * profile, group active account, favorites, categories and usage
+     * are preserved), new profiles join their hostname group. The
+     * current profile and group active accounts never change, except
+     * the first-profile bootstrap when the app had no profiles at
+     * all. No network calls: Test connection is the user's next step.
+     */
+    fun importStbEmu() {
+        val preview = stbEmuPreview ?: return
+        if (providerStorageError) {
+            stbEmuStatus = "Saved providers could not be decrypted. Reset provider storage in Settings before adding a provider."
+            return
+        }
+        val hadProfiles = providers.isNotEmpty()
+        val updated = applyStbEmuImport(providers, preview)
+        val added = preview.rows.filterIsInstance<StbEmuImportRow.New>()
+            .filter { row -> updated.any { it.id == row.provider.id } }
+        val changed = preview.rows.filterIsInstance<StbEmuImportRow.Update>()
+            .filter { row -> updated.any { it.id == row.updated.id } }
+        val skipped = preview.rows.count { it is StbEmuImportRow.Skip }
+        try {
+            store.providers(updated); providers = updated
+        } catch (_: Exception) {
+            stbEmuStatus = "Couldn't save the imported profiles on this device. Try again."
+            return
+        }
+        // Refresh any open route naming an updated profile, like a
+        // hand edit does, so screens key to the mirrored identity.
+        val byId = updated.associateBy { it.id }
+        for (i in history.indices) history[i] = history[i].copy(route = when (val old = history[i].route) {
+            is Route.Channels -> byId[old.provider.id]?.let { Route.Channels(it) } ?: old
+            is Route.Vod -> byId[old.provider.id]?.let { Route.Vod(it) } ?: old
+            is Route.EditProvider -> byId[old.provider.id]?.let { Route.EditProvider(it) } ?: old
+            else -> old
+        })
+        if (!hadProfiles) added.firstOrNull()?.let { currentProfileId = it.provider.id }
+        stbEmuPreview = null
+        stbEmuStatus = buildString {
+            append("Imported from StbEmu: ")
+            append(if (added.size == 1) "1 new profile" else "${added.size} new profiles")
+            append(", ")
+            append(if (changed.size == 1) "1 updated" else "${changed.size} updated")
+            if (skipped > 0) append(if (skipped == 1) ", 1 skipped" else ", $skipped skipped")
+            append('.')
+            (added.map { it.provider.name } + changed.map { it.updated.name })
+                .takeIf { it.isNotEmpty() }
+                ?.let { append('\n').append(it.joinToString(", ")) }
         }
     }
     fun clearHistory() { store.clearHistory(); progress = emptyList() }

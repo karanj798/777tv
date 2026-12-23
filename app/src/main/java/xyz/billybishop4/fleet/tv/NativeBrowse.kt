@@ -55,6 +55,7 @@ internal class ProfilesScreen(private val a:MainActivity):NativeScreen {
     private val m=a.model
     override val view=a.column()
     private val add=a.action("Add profile",prominent=true) { m.open(Route.AddProvider) }
+    private val importStbEmu=a.action("Import from StbEmu") { m.open(Route.StbEmuImport) }
     private val emptyText=a.text("Add a Stalker portal using its URL and registered MAC address.",14f,MUTED)
     private val repair=a.action("Open settings") { m.open(Route.Settings) }.quiet()
     private val empty=a.column().apply { add(emptyText);gap(12);add(repair,width=-2) }
@@ -82,6 +83,7 @@ internal class ProfilesScreen(private val a:MainActivity):NativeScreen {
     init {
         view.add(a.row().apply {
             addView(a.text("IPTV profiles",25f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
+            button(importStbEmu)
             add(add,width=-2)
         });view.gap(8);view.add(a.text("Grouped by portal. The active account is the one in use for each portal.",13f,MUTED));view.gap(18)
         view.add(empty);list.adapter=adapter;view.addView(list,LinearLayout.LayoutParams(-1,0,1f))
@@ -95,6 +97,7 @@ internal class ProfilesScreen(private val a:MainActivity):NativeScreen {
     override fun update() {
         val broken=m.providerStorageError
         add.visibility=if(broken)View.GONE else View.VISIBLE
+        importStbEmu.visibility=if(broken)View.GONE else View.VISIBLE
         empty.visibility=if(m.providers.isEmpty() || broken)View.VISIBLE else View.GONE
         repair.visibility=if(broken)View.VISIBLE else View.GONE
         emptyText.text=if(broken)"Saved profiles could not be opened. Reset provider storage in Settings → Data & storage." else "Add a Stalker portal using its URL and registered MAC address."

@@ -65,7 +65,7 @@ class TvFlowTest:NativeTestBase(){
     }
     @Test fun stalkerProfileAdvancedFieldsEncryptAndLiveChannelsPlay(){
         nav("Live TV");click("Add profile");field("Profile name (optional)","Fixture IPTV");field("Portal URL","http://10.0.2.2:8878/stalker_portal/?secret=fixture-credential");field("MAC address","00:1A:79:00:00:01");click("Advanced settings")
-        val values=mapOf("Serial number (optional)" to "fixture-serial","Device ID (optional)" to "fixture-device-id","Device ID 2 (optional)" to "fixture-device-id-2","HW Version (optional)" to "2.20-IB-00","HW Version 2 (optional)" to "hardware-two","PIN (optional)" to "1234","Version (optional)" to "fixture-firmware","Image Version (optional)" to "218")
+        val values=mapOf("Serial number" to "fixture-serial","Device ID" to "fixture-device-id","Device ID 2" to "fixture-device-id-2","HW Version (optional)" to "2.20-IB-00","HW Version 2 (optional)" to "hardware-two","PIN (optional)" to "1234","Version (optional)" to "fixture-firmware","Image Version (optional)" to "218")
         values.forEach{(label,value)->field(label,value)};screenshot("stalker-advanced");click("Save profile");await{find("Fixture IPTV")!=null}
         val p=ui{Store(a).providers().getOrThrow().first{it.name=="Fixture IPTV"}}
         assertEquals("fixture-device-id",p.deviceId);assertEquals("hardware-two",p.hwVersion2);assertEquals("1234",p.pin);assertEquals("fixture-firmware",p.version);assertEquals("218",p.imageVersion);assertEquals("",p.signature)

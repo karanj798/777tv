@@ -42,6 +42,39 @@ class MainActivity : ComponentActivity() {
     private var vod: Button? = null
     private lateinit var search: Button
     private lateinit var settings: Button
+    // StbEmu import acquisition: the system file picker and the
+    // legacy storage permission, each with a one-shot callback the
+    // import section registers before launching. Results are read
+    // capped and in memory only; nothing is copied or logged.
+    private var stbEmuPickCallback: ((ByteArray?) -> Unit)? = null
+    private val stbEmuPicker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+        val callback = stbEmuPickCallback; stbEmuPickCallback = null
+        val uri = if (result.resultCode == RESULT_OK) result.data?.data else null
+        if (uri == null) callback?.invoke(null)
+        else Thread {
+            val bytes = readStbEmuBackupUri(this, uri)
+            runOnUiThread { callback?.invoke(bytes) }
+        }.start()
+    }
+    private var stbEmuPermissionCallback: ((Boolean) -> Unit)? = null
+    private val stbEmuPermission = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+        val callback = stbEmuPermissionCallback; stbEmuPermissionCallback = null
+        callback?.invoke(granted)
+    }
+    /** Opens the system file picker for a StbEmu backup; [callback] receives its bytes, or null on cancel/unreadable. */
+    internal fun pickStbEmuBackup(callback: (ByteArray?) -> Unit) {
+        stbEmuPickCallback = callback
+        try { stbEmuPicker.launch(stbEmuPickerIntent()) }
+        catch (_: Exception) { stbEmuPickCallback = null; callback(null) }
+    }
+    /** Requests the legacy storage permission in context (older Android/Fire OS only); [callback] receives the grant verdict. */
+    internal fun requestStbEmuStoragePermission(callback: (Boolean) -> Unit) {
+        stbEmuPermissionCallback = callback
+        try { stbEmuPermission.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE) }
+        catch (_: Exception) { stbEmuPermissionCallback = null; callback(false) }
+    }
     private var screen: NativeScreen? = null
     private var screenKey = ""
     private var screenRoute:Route?=null
@@ -201,6 +234,7 @@ class MainActivity : ComponentActivity() {
         is Route.Sources -> "sources:${route.title.key}/${route.episode?.id}"
         is Route.EditProvider -> "profile:${route.provider.id}"
         Route.AddProvider -> "profile:new:${model.providerDraft?.id}"
+        Route.StbEmuImport -> "stbemu-import"
         Route.Settings -> "settings"
         Route.Addons -> "addons"
         is Route.Player -> "player:${System.identityHashCode(route.watch)}"
@@ -342,7 +376,7 @@ class MainActivity : ComponentActivity() {
         syncTabs()
         live.isSelected = model.section == Section.LIVE; vod?.isSelected = model.section == Section.VOD; search.isSelected = model.section == Section.SEARCH
         settings.visibility = if (route == Route.Settings) View.INVISIBLE else View.VISIBLE
-        val localFeedback=route is Route.Channels || route is Route.Vod || route==Route.Settings || route==Route.Addons || route==Route.AddProvider || route is Route.EditProvider
+        val localFeedback=route is Route.Channels || route is Route.Vod || route==Route.Settings || route==Route.Addons || route==Route.AddProvider || route is Route.EditProvider || route==Route.StbEmuImport
         error.text = model.error.orEmpty();errorRow.visibility=if(!localFeedback && model.error!=null)View.VISIBLE else View.GONE
         loading.visibility = if (model.busy && !localFeedback) View.VISIBLE else View.GONE
         if (changed || screen == null) {
@@ -354,6 +388,7 @@ class MainActivity : ComponentActivity() {
                 is Route.Detail -> DetailScreen(this, route.title)
                 is Route.Sources -> SourcesScreen(this, route)
                 Route.AddProvider, is Route.EditProvider -> ProviderForm(this)
+                Route.StbEmuImport -> StbEmuImportScreen(this)
                 Route.Settings -> SettingsScreen(this)
                 Route.Addons -> AddonSettingsScreen(this)
                 else -> kotlin.error("Unexpected route")
