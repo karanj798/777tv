@@ -20,7 +20,7 @@ import org.junit.Test
  * kept small. Fixtures are synthetic; no portal is contacted.
  */
 class StalkerAccountFailoverTest {
-    private enum class Mode { HEALTHY, DENIED, AUTH_FAILED, RATE_LIMITED, NETWORK_DOWN }
+    private enum class Mode { HEALTHY, DENIED, AUTH_FAILED, RATE_LIMITED, NETWORK_DOWN, PROFILE_REJECTED, PROFILE_BLOCKED }
 
     private class FakePortal : Http() {
         val modes = ConcurrentHashMap<String, Mode>()
@@ -68,7 +68,13 @@ class StalkerAccountFailoverTest {
             val presented = headers["Authorization"]?.removePrefix("Bearer ")
             if (validToken != null && presented != null && presented != validToken) return "Authorization failed."
             val body = when (action) {
-                "get_profile" -> """{"id":42,"status":0}"""
+                "get_profile" -> when (mode) {
+                    // get_profile answers but rejects the account/device:
+                    // a nonzero status, or the blocked flag.
+                    Mode.PROFILE_REJECTED -> """{"id":42,"status":1}"""
+                    Mode.PROFILE_BLOCKED -> """{"id":42,"status":0,"blocked":1}"""
+                    else -> """{"id":42,"status":0}"""
+                }
                 "get_genres" -> """[{"id":"1","title":"News"}]"""
                 "get_all_channels" -> """{"total_items":1,"max_page_items":14,"data":[{"id":"10","name":"Chan","cmd":"http://cdn.example/10.mpg","tv_genre_id":"1","number":"1"}]}"""
                 "create_link" -> """{"cmd":"ffmpeg http://cdn.example/10.mpg"}"""
@@ -127,6 +133,55 @@ class StalkerAccountFailoverTest {
         assertEquals(1, portal.handshakes(macA))
         assertEquals(1, portal.handshakes(macB))
         assertEquals(2L, store.usageMap["b"]?.count)
+    }
+
+    @Test fun `profile rejection fails over to sibling immediately with a failure stamp`() = runBlocking {
+        // get_profile status != 0 is denial-class: re-authentication
+        // cannot fix a rejected account/device, so selection moves to
+        // the sibling after one handshake (no re-auth spent) and the
+        // rejected account is stamped into cooldown.
+        val portal = FakePortal()
+        portal.modes[macA] = Mode.PROFILE_REJECTED
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        val repo = repository(portal, store, listOf(a, b))
+
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertEquals(1, portal.handshakes(macA))
+        assertEquals(1, portal.handshakes(macB))
+        assertEquals("b", store.active["portal.example"])
+        assertEquals(0L, store.usageMap["a"]?.count)
+        assertTrue((store.usageMap["a"]?.lastFailureMs ?: 0) > 0)
+    }
+
+    @Test fun `blocked profile fails over to sibling immediately`() = runBlocking {
+        val portal = FakePortal()
+        portal.modes[macA] = Mode.PROFILE_BLOCKED
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        val repo = repository(portal, store, listOf(a, b))
+
+        assertEquals(listOf("10"), repo.channels(a).map { it.id })
+        assertEquals(1, portal.handshakes(macA))
+        assertEquals("b", store.active["portal.example"])
+        assertTrue((store.usageMap["a"]?.lastFailureMs ?: 0) > 0)
+    }
+
+    @Test fun `profile rejection on every account surfaces the unchanged rejection message`() = runBlocking {
+        val portal = FakePortal()
+        portal.modes[macA] = Mode.PROFILE_REJECTED
+        portal.modes[macB] = Mode.PROFILE_BLOCKED
+        val store = FailoverMemoryStore()
+        val a = account("a", macA); val b = account("b", macB)
+        val repo = repository(portal, store, listOf(a, b))
+
+        try { repo.channels(a); fail("Rejected portal accepted") }
+        catch (e: UserMessage) {
+            // Byte-identical to the plain UserMessage this replaced.
+            assertEquals("The portal rejected this account or device. Check your provider's registered MAC and device settings.", e.message)
+        }
+        assertEquals(1, portal.handshakes(macA))
+        assertEquals(1, portal.handshakes(macB))
     }
 
     @Test fun `auth failure with a sibling switches first without spending the reauth`() = runBlocking {
