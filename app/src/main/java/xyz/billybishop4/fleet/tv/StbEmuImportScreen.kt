@@ -31,6 +31,10 @@ internal class StbEmuImportSection(private val a: MainActivity) {
         m.importStbEmu(); update()
     }.apply { textSize = 16f; visibility = View.GONE }
     private var shownPreview: StbEmuImportPreview? = null
+    private var closed = false
+
+    /** The hosting screen is gone: late scan/picker results must not resurrect a preview. */
+    fun close() { closed = true }
     private var pasteInput: EditText? = null
 
     init {
@@ -49,6 +53,7 @@ internal class StbEmuImportSection(private val a: MainActivity) {
         if (stbEmuPickerAvailable(a)) {
             buttons.button(a.action("Choose backup file", "Choose a StbEmu backup file") {
                 a.pickStbEmuBackup { bytes ->
+                    if (closed) return@pickStbEmuBackup
                     if (bytes == null)
                         m.stbEmuAcquisitionFailed("No backup file was chosen. You can also paste the backup text below.")
                     else m.previewStbEmuBackup(bytes)
@@ -69,6 +74,7 @@ internal class StbEmuImportSection(private val a: MainActivity) {
         Thread {
             val bytes = findStbEmuBackupBytes()
             a.runOnUiThread {
+                if (closed) return@runOnUiThread
                 if (bytes != null) {
                     m.previewStbEmuBackup(bytes); update()
                 } else requestPermissionThenRetry()
@@ -88,6 +94,7 @@ internal class StbEmuImportSection(private val a: MainActivity) {
                 } else Thread {
                     val retry = findStbEmuBackupBytes()
                     a.runOnUiThread {
+                        if (closed) return@runOnUiThread
                         if (retry != null) m.previewStbEmuBackup(retry)
                         else m.stbEmuAcquisitionFailed(notFoundMessage())
                         update()
@@ -190,6 +197,7 @@ internal class StbEmuImportScreen(private val a: MainActivity) : NativeScreen {
     override fun saveState(): Parcelable? = null
     override fun close() {
         closed = true
+        section.close()
         // An unapplied preview does not outlive the screen.
         a.model.clearStbEmuPreview()
     }

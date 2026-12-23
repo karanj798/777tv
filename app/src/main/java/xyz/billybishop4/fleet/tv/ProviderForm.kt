@@ -256,5 +256,5 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
             scroll.post { if (!closed) scroll.scrollTo(0, saved.getInt("scroll")) }
         }
     }
-    override fun close() { closed = true; m.clearStbEmuPreview() }
+    override fun close() { closed = true; stbEmuSection?.close(); m.clearStbEmuPreview() }
 }
