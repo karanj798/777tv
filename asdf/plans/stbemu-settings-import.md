@@ -15,6 +15,19 @@ design a feature like that?"* Follow-up, same evening, looking at his
 StbEmu: *"It has save settings and profiles button."* — the export entry
 point exists in his version.
 
+**Ground-truth update (Karan, 2026-12-22, later same evening):** his
+install differs from the researched variant. When he saves a new
+profile, StbEmu shows an info message: `Backup file
+/storage/emulated/0/stbemu.backup-<date>.zip` — a **ZIP archive at the
+shared-storage root** (`/storage/emulated/0/`), named
+`stbemu.backup-<date>.zip`, not the timestamped `.json` in Download
+the forum report described. The save also appears to trigger **on
+profile save**, not only via an explicit backup action — so a fresh
+backup likely already exists on his device with no explicit export
+step. Both variants are now designed for (see Research §1, §4,
+Parser); which one a given install produces presumably depends on
+StbEmu version.
+
 ## Why: the identity-binding problem this solves
 
 The Nov 30 failover TV check failed on the player's media-exhaustion
@@ -44,7 +57,7 @@ the plumbing is done, the data is missing.
 
 ## Research findings
 
-### 1. StbEmu export exists and produces a JSON file in Downloads
+### 1. StbEmu export exists — two observed variants (Download JSON, storage-root ZIP)
 
 - StbEmu has a **Save/restore settings** function (in Karan's version
   labeled "Save settings and profiles"). Setup guides describe it as
@@ -60,6 +73,13 @@ the plumbing is done, the data is missing.
   keys/structure was found — not on the developer's docs site
   (docs.stbemu.com, covering 2.0.25+), not in forums. The file is
   plain, unencrypted JSON (see Companion evidence below).
+- **Second variant, confirmed on Karan's install (2026-12-22):** saving
+  a profile shows `Backup file
+  /storage/emulated/0/stbemu.backup-<date>.zip` — a ZIP archive at the
+  shared-storage **root**, written on profile save without an explicit
+  backup action. Expectation (unconfirmed until a sample is inspected):
+  the same JSON payload inside the zip. Acquisition and parsing must
+  handle both variants; neither may be assumed from version alone.
 - **Android 11+ caveat (developer's own FAQ):** backup/restore "only
   works properly on Android 10 and older"; since Android 11 apps are
   confined to their own folders, the storage permission path "doesn't
@@ -67,8 +87,8 @@ the plumbing is done, the data is missing.
   be fixed". A v2.0.2 changelog entry says save/restore was fixed on
   *some* Android 11+ devices. Practical reading: on a device where
   StbEmu's save button works at all (Karan's does — he can see it),
-  the file exists in shared Download storage; on some devices the save
-  itself may fail, and no import design can fix that side.
+  the file exists in shared storage (Download or storage root, per
+  variant); on some devices the save itself may fail, and no import design can fix that side.
 - **Free vs Pro:** the developer describes ad removal as the main Pro
   difference; the free edition's own listing FAQ discusses the backup
   feature, so backup appears to exist in both. Confidence: medium —
@@ -102,7 +122,7 @@ app install and pairing, so it is a fallback, not the primary path.
 | Manual copy into existing "Device identity" fields | Works today; zero build. Weak discoverability: fields say "(optional)" with no hint a portal may bind identity, and matching StbEmu is tribal knowledge. Keep as the always-available fallback; improve labeling/guidance (§5). |
 | QR code shown by StbEmu | No evidence StbEmu displays a profile QR. Not available. |
 | Read StbEmu's app data directory directly | Impossible without root: Android sandboxing isolates `/data/data/<stbemu package>` from other apps on the same device. Not viable on Android TV/Fire TV. |
-| ADB pull of the backup file | Works (the file is in shared Download storage) but power-user only. Documented for Karan's sample step, not a user feature. |
+| ADB pull of the backup file | Works (the file is in shared storage) but power-user only. Documented for Karan's sample step, not a user feature. |
 | StbEmu "Share profile" | Feature lists mention sharing profiles, but no public documentation of what it emits (intent payload? file? text?). Unknown; the sample step can check what Share does on Karan's install. Do not design against it blind. |
 | Paste the backup JSON as text | 777tv already has a multiline paste field (bulk import). But getting a file's text onto a TV clipboard is itself the hard part for 50s–60s users. Viable only as a tertiary path (e.g. phone-keyboard apps); the parser can accept pasted JSON for free once it exists. |
 
@@ -110,10 +130,12 @@ app install and pairing, so it is a fallback, not the primary path.
 
 777tv currently declares only INTERNET / ACCESS_NETWORK_STATE /
 WAKE_LOCK — no storage permission, no file-picker code. targetSdk 36,
-minSdk 24. Getting a file another app wrote into Download storage, on
+minSdk 24. Getting a file another app wrote into shared storage (Download
+folder or storage root, per variant), on
 TV hardware, in few plain steps:
 
-- **Direct Download-folder scan** needs a storage grant. Legacy
+- **Direct shared-storage scan** (Download folder + storage root)
+  needs a storage grant. Legacy
   `READ_EXTERNAL_STORAGE` still works on older Android/Fire OS
   (declare with `maxSdkVersion`); on Android 11+ scoped storage it
   progressively stops granting other apps' non-media files, and by
@@ -140,10 +162,14 @@ TV hardware, in few plain steps:
 Ranking for our users (50s–60s, remote-only, plain language):
 
 1. **"Find my StbEmu backup on this TV"** — one button; the app looks
-   in the Download folder for the newest `stbemu.back*.json` (legacy
-   storage permission requested in context where the OS still honors
-   it) and/or offers the system picker where one exists. Zero file
-   handling by the user in the common case — StbEmu and 777tv are on
+   in **both** known locations — the Download folder for
+   `stbemu.back*.json` and the shared-storage root for
+   `stbemu.backup-*.zip` — and takes the **newest by timestamp**
+   across both (legacy storage permission requested in context where
+   the OS still honors it), and/or offers the system picker where one
+   exists. On installs that back up on profile save, the file is
+   likely already there; the explainer's prerequisite step may be a
+   no-op. Zero file handling by the user in the common case — StbEmu and 777tv are on
    the same device, which is exactly Karan's setup.
 2. **Phone upload (LAN + PIN)** — the universal fallback when (1) is
    blocked by the OS. More steps, but every step is plain.
@@ -162,7 +188,8 @@ show (1) failing on real hardware — decision point, not assumed.
   Manage Profiles. Plain-language explainer, two sentences: what it
   does ("Copies your portal and device identity from StbEmu so both
   apps look like the same box to your provider") and the one
-  prerequisite ("In StbEmu, tap Save settings and profiles first").
+  prerequisite ("StbEmu saves a backup when you save a profile; if
+  none is found, tap Save settings and profiles in StbEmu first").
 - Flow: **Find backup → Preview → Import → Report.** The preview lists
   every profile found in the backup with its outcome before anything
   is written:
@@ -175,9 +202,9 @@ show (1) failing on real hardware — decision point, not assumed.
   skipped, naming profiles. No network calls during import (same rule
   as bulk import); Test connection remains the user's next step.
 - Error messages are plain and specific: "No StbEmu backup found in
-  Downloads. In StbEmu, tap Save settings and profiles, then try
-  again." / "That file doesn't look like a StbEmu backup." / "This
-  backup has no profiles with a portal address and MAC."
+  this TV. In StbEmu, save a profile or tap Save settings and
+  profiles, then try again." / "That file doesn't look like a
+  StbEmu backup." / "This backup has no profiles with a portal address and MAC."
 
 ### Parser (pure, sample-gated)
 
@@ -187,6 +214,16 @@ show (1) failing on real hardware — decision point, not assumed.
   profile-count cap (100), unknown keys ignored, every extracted
   profile run through the existing `validatedPortal` gate before it
   can become a Provider.
+- **ZIP variant:** when the acquired file is `stbemu.backup-*.zip`, it
+  is unzipped **in memory only**: entries are enumerated and read as
+  bytes, never written to disk by name (path-traversal-safe by
+  construction — entry names are data, not paths). Caps against zip
+  bombs: archive size cap, entry-count cap, and per-entry/total
+  uncompressed-size caps enforced while reading (abort on exceed, do
+  not trust declared sizes). Which entry holds the profile payload
+  (expectation: a JSON entry, unconfirmed) is determined from the
+  sample; non-payload entries are ignored. The extracted JSON then
+  feeds the same `parseStbEmuBackup` path as the Download variant.
 - **The exact key names are TBD until the sample file is inspected.**
   The parser is designed around a field-mapping table (below) whose
   left column is filled in from the sample; candidate keys from
@@ -314,10 +351,11 @@ identity immediately.
 
 | Part | Confidence | Basis |
 |---|---|---|
-| Export button exists; produces JSON in Downloads | 85 | Karan's own install + forum filename report + changelog + Companion JSON evidence |
+| Export exists on Karan's install (storage-root ZIP, on profile save) | 95 | Directly observed by Karan 2026-12-22 (info message with path) |
+| Download-JSON variant on other installs | 85 | Forum filename report + changelog + Companion JSON evidence |
 | Backup contains portal/MAC/serial/device IDs | 85 | Companion privacy policy field list |
-| Exact JSON schema / key names | 40 | Undocumented; sample file required |
-| Same-device Download scan works on Karan's hardware | 70 | StbEmu save works there (implies shared-storage write); read-side grant varies by OS version |
+| Exact payload schema / key names (incl. ZIP entry layout) | 40 | Undocumented; sample file required — ZIP-inside-JSON is expectation, unconfirmed |
+| Same-device shared-storage scan works on Karan's hardware | 70 | StbEmu writes the backup there (observed); read-side grant varies by OS version |
 | Parser + mapping + update-in-place design | 90 | Mirrors bulk-import architecture; all target fields exist |
 | Preview/report UX for 50s–60s users | 85 | Follows grouped-profiles/plain-language precedent |
 | Classification fix (a) | 95 | Code-read; existing exception-class precedent |
@@ -338,33 +376,37 @@ this plan is revised before any implementation.
 3. Classification fix (a) as denial class, shipped first (recommended).
 4. Identity auto-generation (b): build after import, or not at all;
    backfill existing blanks or not.
-5. LAN phone-upload phase 2: only if the Download scan fails on his
+5. LAN phone-upload phase 2: only if the shared-storage scan fails on his
    TV (recommended), or build it up front for universality.
 
 ## Next step: the sample file (exact steps for Karan)
 
-1. On the TV, open **StbEmu** → Settings → **Save settings and
-   profiles**. Note the file name/path it shows (expected:
+1. On the TV, check for an existing backup first: his install writes
+   one on profile save, so `/storage/emulated/0/stbemu.backup-<date>.zip`
+   (shared-storage root) likely already exists — take the newest.
+   Otherwise open **StbEmu** → Settings → **Save settings and
+   profiles** (other installs may instead produce
    `Download/stbemu.back<date-time>.json`).
 2. Get that file off the TV by whichever is easiest:
    - **USB:** plug in a USB drive, use any file-manager app on the TV
-     to copy the file from Download to the USB, then plug the USB into
+     to copy the file from the storage root (or Download) to the USB,
+     then plug the USB into
      a computer/phone.
    - **Phone transfer:** install a file-sharing app on both TV and
      phone (e.g. LocalSend or Send Files to TV), send the file from
-     the TV's Download folder to the phone.
+     the TV's storage root / Download folder to the phone.
    - **StbEmu Companion:** if already paired, download the backup to
      the phone from Companion instead — same JSON, no TV file handling.
    - **ADB (power user):** `adb pull
-     /storage/emulated/0/Download/stbemu.back<...>.json` from a
-     computer on the same network.
+     /storage/emulated/0/stbemu.backup-<...>.zip` from a computer on
+     the same network.
 3. Share the file **privately** (it contains your portal address, MAC,
    serial, and possibly a password — treat it like a credential; do
    not post it publicly). It will be used only to read the JSON
-   *shape*: key names and structure. Its values will not be committed,
+   *shape*: ZIP entry layout, key names and structure. Its values will not be committed,
    logged, or copied into tests — fixtures will be synthetic with the
    same shape. Delete the backup from shared storage afterwards if
-   you don't want it sitting in Downloads.
+   you don't want it sitting in shared storage.
 4. Also worth reporting from the same visit: StbEmu version (free or
    Pro), the TV/box model and Android version, and whether the save
    button confirmed success — that pins the acquisition design to real
@@ -383,9 +425,11 @@ this plan is revised before any implementation.
   Import button, report. Paste-text fallback reuses the bulk-import
   field pattern.
 - Acquisition: legacy storage permission (`maxSdkVersion`-capped)
-  requested in context + Download scan for `stbemu.back*.json`
-  (newest first); SAF picker attempt where a picker resolves;
-  graceful plain-language fallback to paste/manual.
+  requested in context + scan of **both** known locations
+  (`Download/stbemu.back*.json` and storage-root
+  `stbemu.backup-*.zip`), newest by timestamp across both; ZIP read
+  in memory with the caps above; SAF picker attempt where a picker
+  resolves; graceful plain-language fallback to paste/manual.
 - Device-identity field labels lose the bare "(optional)" in favor of
   a hint: "Copy these from StbEmu if your provider checks them, or use
   Import from StbEmu."
