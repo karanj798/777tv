@@ -45,6 +45,7 @@ internal class NativeAdapter<T : Any>(
 internal class PosterCard(context: Context, private val loader: ArtworkLoader, private val model: FleetModel,
     private val widthDp: Int, horizontal: Boolean) : LinearLayout(context) {
     private val image = ImageView(context)
+    private val imageFrame = FrameLayout(context)
     private val label = context.text("", 13f)
     private var title: Title? = null
     private var open: ((Title) -> Unit)? = null
@@ -57,18 +58,25 @@ internal class PosterCard(context: Context, private val loader: ArtworkLoader, p
         image.scaleType = ImageView.ScaleType.CENTER_CROP
         image.clipToOutline = true; image.background = context.round(PANEL, radius = ThemeState.current.cardRadiusDp)
         image.setDuplicateParentStateEnabled(true)
-        image.foreground = StateListDrawable().apply {
-            val theme = ThemeState.current
-            addState(intArrayOf(android.R.attr.state_focused),context.round(Color.TRANSPARENT,WHITE,radius = theme.cardRadiusDp, strokeDp = theme.posterRingDp))
-            addState(intArrayOf(),context.round(Color.TRANSPARENT,radius = theme.cardRadiusDp))
+        // View.setForeground is API 23+; FrameLayout.setForeground is
+        // API 1, so the focus ring lives on a wrapper to keep it on
+        // API 22 (Fire OS 5) instead of guarding it away.
+        imageFrame.apply {
+            setDuplicateParentStateEnabled(true)
+            foreground = StateListDrawable().apply {
+                val theme = ThemeState.current
+                addState(intArrayOf(android.R.attr.state_focused),context.round(Color.TRANSPARENT,WHITE,radius = theme.cardRadiusDp, strokeDp = theme.posterRingDp))
+                addState(intArrayOf(),context.round(Color.TRANSPARENT,radius = theme.cardRadiusDp))
+            }
+            addView(image, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
-        add(image, height = context.dp(widthDp * 3 / 2)); gap(6)
+        add(imageFrame, height = context.dp(widthDp * 3 / 2)); gap(6)
         label.maxLines = 1; label.ellipsize = TextUtils.TruncateAt.END; add(label); gap(4)
         setOnClickListener { title?.let { value -> open?.invoke(value) } }
     }
     fun bind(value: Title, click: (Title) -> Unit) {
         open = click; title = value; contentDescription = value.name; tag = "title:${value.key}"; label.text = value.name
-        image.refreshDrawableState()
+        image.refreshDrawableState(); imageFrame.refreshDrawableState()
         loader.show(image, model.repository.artwork(value.poster), context.dp(widthDp), context.dp(widthDp * 3 / 2))
     }
     fun release() { image.dispose(); image.setImageDrawable(null); image.tag = null; title = null; open = null }

@@ -502,10 +502,13 @@ internal class DetailScreen(private val a:MainActivity,private val initial:Title
         saved.contentDescription=if(inList)"Remove from my list" else "Save to my list";saved.isSelected=inList
         // The state marker is the vector check/plus, tinted like the label.
         val theme=ThemeState.current
-        saved.compoundDrawableTintList=android.content.res.ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_focused),intArrayOf(android.R.attr.state_pressed),intArrayOf()),
-            intArrayOf(theme.focusText,theme.focusText,theme.text))
-        saved.setCompoundDrawablesRelative(a.appIcon(if(inList)"check" else "plus").apply { setBounds(0,0,a.dp(15),a.dp(15)) },null,null,null)
+        // Tint the icon itself: TextView.compoundDrawableTintList is API 23+.
+        saved.setCompoundDrawablesRelative(a.appIcon(if(inList)"check" else "plus").apply {
+            setTintList(android.content.res.ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused),intArrayOf(android.R.attr.state_pressed),intArrayOf()),
+                intArrayOf(theme.focusText,theme.focusText,theme.text)))
+            setBounds(0,0,a.dp(15),a.dp(15))
+        },null,null,null)
         saved.compoundDrawablePadding=a.dp(7)
         if(series && !m.busy)restoredEpisodeId?.let { id ->
             current.episodes.firstOrNull { it.id==id }?.let { episode ->

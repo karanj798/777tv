@@ -204,10 +204,13 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
         toggle.tag = "button:${toggle.contentDescription}"
         // Expand/collapse is the vector plus/close, tinted like the label.
         val theme = ThemeState.current
-        toggle.compoundDrawableTintList = android.content.res.ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
-            intArrayOf(theme.focusText, theme.focusText, theme.text))
-        toggle.setCompoundDrawablesRelative(null, null, a.appIcon(if (visible) "close" else "plus").apply { setBounds(0, 0, a.dp(14), a.dp(14)) }, null)
+        // Tint the icon itself: TextView.compoundDrawableTintList is API 23+.
+        toggle.setCompoundDrawablesRelative(null, null, a.appIcon(if (visible) "close" else "plus").apply {
+            setTintList(android.content.res.ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                intArrayOf(theme.focusText, theme.focusText, theme.text)))
+            setBounds(0, 0, a.dp(14), a.dp(14))
+        }, null)
         toggle.compoundDrawablePadding = a.dp(7)
     }
     private fun submit(testing: Boolean) {

@@ -661,10 +661,13 @@ internal class VodScreen(private val a: MainActivity, private val provider: Prov
         favoriteButton.contentDescription = if (favorite) "Remove from favorites" else "Add to favorites"
         // The state star is the vector icon, tinted like the button's label.
         val theme = ThemeState.current
-        favoriteButton.compoundDrawableTintList = android.content.res.ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
-            intArrayOf(theme.focusText, theme.focusText, theme.text))
-        val star = a.appIcon(if (favorite) "star-filled" else "star-outline").apply { setBounds(0, 0, a.dp(16), a.dp(16)) }
+        // Tint the icon itself: TextView.compoundDrawableTintList is API 23+.
+        val star = a.appIcon(if (favorite) "star-filled" else "star-outline").apply {
+            setTintList(android.content.res.ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                intArrayOf(theme.focusText, theme.focusText, theme.text)))
+            setBounds(0, 0, a.dp(16), a.dp(16))
+        }
         favoriteButton.setCompoundDrawablesRelative(star, null, null, null)
         favoriteButton.compoundDrawablePadding = a.dp(8)
     }

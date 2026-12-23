@@ -9,7 +9,6 @@ import android.os.Build
 import android.text.Layout
 import android.text.BoringLayout
 import android.text.StaticLayout
-import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.View
@@ -90,9 +89,12 @@ internal class LiveChannelRow(private val a: MainActivity,
             if(simple!=null)return if(previous is BoringLayout)
                 previous.replaceOrMake(text,paint,available,Layout.Alignment.ALIGN_NORMAL,1f,0f,simple,false,TextUtils.TruncateAt.END,available)
             else BoringLayout.make(text,paint,available,Layout.Alignment.ALIGN_NORMAL,1f,0f,simple,false,TextUtils.TruncateAt.END,available)
-            return StaticLayout.Builder.obtain(text,0,text.length,paint,available)
-                .setMaxLines(1).setEllipsize(TextUtils.TruncateAt.END).setIncludePad(false)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL).setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR).build()
+            // StaticLayout.Builder is API 23+; the deprecated constructor
+            // (API 1) with the same parameters covers API 22. Single line,
+            // ellipsized, no extra padding — same rendering contract.
+            @Suppress("DEPRECATION")
+            return StaticLayout(text,0,text.length,paint,available,
+                Layout.Alignment.ALIGN_NORMAL,1f,0f,false,TextUtils.TruncateAt.END,available)
         }
         nameLayout=line(c.name,namePaint,nameLayout,nameMetrics)
         val secondary=c.number.ifBlank { if(showGroup)c.group else "" }

@@ -11,7 +11,7 @@ android {
     buildToolsVersion = "36.0.0"
     defaultConfig {
         applicationId = "xyz.billybishop4.fleet.tv.dev"
-        minSdk = 24
+        minSdk = 22
         targetSdk = 36
         versionCode = 18
         versionName = "0.14.1"

@@ -91,3 +91,55 @@ Install via Downloader short link → app opens → add/import a profile
 (exercises pre-23 keystore wrap) → restart app, profile still there →
 channel list + playback → StbEmu import scan finds backup without a
 permission prompt.
+
+## No-regression gate (Karan, 2026-12-23)
+
+"Perform deep investigation, and ensure there is no regression."
+Defined as: behavior on API 24+ is the same code paths as before;
+no dependency downgrades (none needed — floor is 21; a floor above
+22 would have been a stop-and-report blocker, not a downgrade);
+full pure-JVM suite failure SET identical to baseline; defined-class
+parity 0 removed; APK GATE PASS; badging sdkVersion 22.
+
+Inertness argument per change (API 24+ behavior):
+1. Store.key(): `SDK_INT < 23` branch is unreachable on 24+; the
+   >=23 body is the previous implementation verbatim. deleteKey()
+   additionally deletes a non-existent "-rsa" alias and a
+   non-existent pref — no-ops on 24+. appContext field is additive.
+2. checkSelfPermission: `SDK_INT < 23 ||` short-circuits false on
+   24+, so the original call runs exactly as before.
+3. Icon tint: compoundDrawableTintList (23+) replaced by
+   IconDrawable.setTintList (21+) with the identical ColorStateList.
+   TextView propagated its state to compound drawables; the icon is
+   stateful and receives the same states. Visual result identical;
+   this is the one change that alters the mechanism on 24+ too —
+   flagged for code review to audit specifically.
+4. PosterCard: focus ring moves from ImageView.foreground (23+) to
+   a FrameLayout wrapper's foreground (API 1) with the identical
+   StateListDrawable and duplicate-parent-state. Mechanism changes
+   on 24+ too; geometry identical (wrapper fills the same slot).
+   Flagged for code review.
+5. PlayerControls layer height/gravity: `SDK_INT >= 23` guard, body
+   unchanged — inert on 24+.
+6. StaticLayout: Builder (23+) replaced by deprecated constructor
+   (API 1) on all versions, same parameters (maxLines 1 via
+   ellipsize+width, includePad false, ALIGN_NORMAL). Text direction
+   heuristic FIRSTSTRONG_LTR is dropped (constructor uses default
+   bidi handling) — only affects non-boring (emoji/RTL) channel
+   names; flagged for code review.
+7. minSdk 24→22, leanback required true→false: manifest-only; no
+   runtime behavior change on any device. Leanback false can only
+   widen install eligibility.
+8. Re-dex at --min-api 22: D8 desugars lambdas/default interface
+   methods for 035; on 24+ ART runs the desugared forms identically.
+   Defined-class parity must show 0 removed.
+
+TLS/crypto: no TLS verification or cipher policy is weakened for
+API 22. The trust-store age risk (Let's Encrypt roots absent) is
+reported, not patched around. The pre-23 key wrap uses
+RSA/ECB/PKCS1Padding with the private key in AndroidKeyStore —
+security review to audit.
+
+Test evidence: combined+main compile clean; 377 tests run, 46
+failures, failure set byte-identical to the previous build's
+baseline (diff empty); +2 LegacyKeyWrapTest passing.
