@@ -3,6 +3,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Legacy storage read, only where the OS still honors it (older
+         Android/Fire OS): lets "Import from StbEmu" find the backup
+         StbEmu wrote to shared storage. Newer systems use the file
+         picker instead; the permission is not declared there. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
     <uses-feature android:name="android.software.leanback" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <application android:label="777tv" android:icon="@drawable/fleet_icon" android:hardwareAccelerated="true"

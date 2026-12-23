@@ -21,6 +21,7 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
     private val test = a.action("Test connection") { submit(true) }.quiet()
     private val inputs = linkedMapOf<String, EditText>()
     private var vodSyncing = false
+    private var stbEmuSection: StbEmuImportSection? = null
     // The one global VOD flag (Preferences.vodEnabled), edited here during setup and in Settings → Appearance.
     private val vodCheckbox = CheckBox(a).apply {
         text = "Display VOD"; contentDescription = "Display VOD"; tag = "checkbox:Display VOD"
@@ -86,7 +87,12 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
         field("Profile name (optional)", { it.name }, { p, v -> p.copy(name = v) }, target = body, hint = "A name for this profile")
         body.add(vodCheckbox, width = -2); body.gap(14)
         body.add(test, width = -2); body.gap(18)
-        if (m.route !is Route.EditProvider) buildImport()
+        if (m.route !is Route.EditProvider) {
+            buildImport()
+            val section = StbEmuImportSection(a)
+            stbEmuSection = section
+            body.add(section.view)
+        }
         body.add(toggle, width = -2); body.gap(10); body.add(advanced)
         test.nextFocusRightId = save.id
         view.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -97,10 +103,11 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
         advancedBuilt = true
         advanced.add(a.text("Optional provider values. Leave blank unless supplied.", 13f, MUTED)); advanced.gap(16)
         section("Device identity")
-        field("Serial number (optional)", { it.serialNumber }, { p, v -> p.copy(serialNumber = v) })
-        field("Device ID (optional)", { it.deviceId }, { p, v -> p.copy(deviceId = v) })
-        field("Device ID 2 (optional)", { it.deviceId2 }, { p, v -> p.copy(deviceId2 = v) })
-        field("Signature (optional)", { it.signature }, { p, v -> p.copy(signature = v) })
+        advanced.add(a.text("Copy these from StbEmu if your provider checks them, or use Import from StbEmu.", 13f, MUTED)); advanced.gap(10)
+        field("Serial number", { it.serialNumber }, { p, v -> p.copy(serialNumber = v) })
+        field("Device ID", { it.deviceId }, { p, v -> p.copy(deviceId = v) })
+        field("Device ID 2", { it.deviceId2 }, { p, v -> p.copy(deviceId2 = v) })
+        field("Signature", { it.signature }, { p, v -> p.copy(signature = v) })
         advanced.gap(8); section("Device model & software")
         field("STB type", { it.stbType }, { p, v -> p.copy(stbType = v) })
         field("HW Version (optional)", { it.hwVersion }, { p, v -> p.copy(hwVersion = v) })
@@ -211,9 +218,9 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
     }
     private fun focusInvalid(p: Provider) {
         val newlineFields = listOf(
-            "User-Agent (optional)" to p.userAgent, "Serial number (optional)" to p.serialNumber,
-            "Device ID (optional)" to p.deviceId, "Device ID 2 (optional)" to p.deviceId2,
-            "Signature (optional)" to p.signature, "STB type" to p.stbType,
+            "User-Agent (optional)" to p.userAgent, "Serial number" to p.serialNumber,
+            "Device ID" to p.deviceId, "Device ID 2" to p.deviceId2,
+            "Signature" to p.signature, "STB type" to p.stbType,
             "Timezone (optional)" to p.timezone, "HW Version (optional)" to p.hwVersion,
             "HW Version 2 (optional)" to p.hwVersion2, "PIN (optional)" to p.pin,
             "Version (optional)" to p.version, "Image Version (optional)" to p.imageVersion)
@@ -239,6 +246,7 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
         status.text = message; status.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
         status.setTextColor(if (m.error != null) 0xFFFFC4C4.toInt() else MUTED)
         test.isEnabled = !m.busy; test.alpha = if (m.busy) .5f else 1f
+        stbEmuSection?.update()
     }
     override fun focusTarget(): View? = inputs["Portal URL"]
     override fun saveState(): Parcelable = Bundle().apply { putBoolean("advanced", advanced.visibility == View.VISIBLE); putInt("scroll", scroll.scrollY) }
@@ -248,5 +256,5 @@ internal class ProviderForm(private val a: MainActivity) : NativeScreen {
             scroll.post { if (!closed) scroll.scrollTo(0, saved.getInt("scroll")) }
         }
     }
-    override fun close() { closed = true }
+    override fun close() { closed = true; stbEmuSection?.close(); m.clearStbEmuPreview() }
 }

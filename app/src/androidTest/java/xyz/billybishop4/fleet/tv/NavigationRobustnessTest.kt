@@ -44,7 +44,7 @@ class NavigationRobustnessTest:NativeTestBase() {
     }
     @Test fun editedProfileReturnsToChannelsWithUpdatedIdentity() {
         rootChannels();liveAction("Manage IPTV profiles");profileAction(p.name,"Edit profile")
-        field("Profile name (optional)","Updated navigation fixture");click("Advanced settings");field("Device ID (optional)","updated-fixture-identity")
+        field("Profile name (optional)","Updated navigation fixture");click("Advanced settings");field("Device ID","updated-fixture-identity")
         click("Save profile");await { find("Updated navigation fixture")!=null && ui { a.model.route==Route.Browse(Section.LIVE) } }
         device.pressBack()
         await { ui { (a.model.route as? Route.Channels)?.provider?.name=="Updated navigation fixture" } }

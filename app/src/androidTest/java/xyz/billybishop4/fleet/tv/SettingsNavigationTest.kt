@@ -216,13 +216,13 @@ class SettingsNavigationTest : NativeTestBase() {
         click("Save profile")
         await { ui { a.model.error != null && a.window.decorView.findTag("field:MAC address")?.hasFocus() == true } }
         field("MAC address", "00:1A:79:00:00:01"); click("Advanced settings")
-        field("Device ID (optional)", "fixture-draft-device")
+        field("Device ID", "fixture-draft-device")
         field("Timezone (optional)", "Invalid/Timezone"); click("Save profile")
         await { ui { a.model.error != null && a.window.decorView.findTag("field:Timezone (optional)")?.hasFocus() == true } }
         val draftId = ui { a.model.providerDraft!!.id }
         click("Settings"); device.pressBack()
-        await { tagged("field:Device ID (optional)") != null }
-        assertEquals("fixture-draft-device", ui { (a.window.decorView.findTag("field:Device ID (optional)") as EditText).text.toString() })
+        await { tagged("field:Device ID") != null }
+        assertEquals("fixture-draft-device", ui { (a.window.decorView.findTag("field:Device ID") as EditText).text.toString() })
         assertEquals("Invalid/Timezone", ui { a.model.providerDraft!!.timezone })
         field("Timezone (optional)", ""); await { ui { a.model.error == null } }
         screenshot("provider-required-advanced")

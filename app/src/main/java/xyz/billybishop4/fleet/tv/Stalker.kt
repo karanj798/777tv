@@ -82,7 +82,18 @@ private class WrongEndpoint : java.io.IOException()
 private const val PORTAL_DENIED_MESSAGE = "The portal denied access for this account or device. Check the registered MAC and optional device credentials."
 
 /** The portal denied this account outright; re-authentication cannot fix it, but a sibling account on the same host may serve. Message is byte-identical to the plain [UserMessage] it replaces. */
-internal class PortalDeniedException : UserMessage(PORTAL_DENIED_MESSAGE)
+internal open class PortalDeniedException(message: String = PORTAL_DENIED_MESSAGE) : UserMessage(message)
+
+/**
+ * `get_profile` answered but rejected this account or device
+ * (`status != 0` or `blocked != 0`): denial semantics, like
+ * [PortalDeniedException] — re-authentication cannot fix a rejected
+ * account/device, so selection moves to a sibling immediately and the
+ * failure is stamped — with the rejection's own user-facing message,
+ * byte-identical to the plain [UserMessage] it replaces.
+ */
+internal class PortalProfileRejectedException : PortalDeniedException(
+    "The portal rejected this account or device. Check your provider's registered MAC and device settings.")
 
 /** The portal kept rejecting this account's token after the single re-authentication; a sibling account on the same host may serve. Message is byte-identical to the plain [UserMessage] it replaces. */
 internal class PortalAuthFailedException : UserMessage("Portal authorization failed. Check the registered MAC and optional device credentials.")
@@ -396,7 +407,7 @@ class StalkerClient(
                 profile = profile(true)
             }
             if (profile.optInt("status", 0) != 0 || profile.optInt("blocked", 0) != 0)
-                throw UserMessage("The portal rejected this account or device. Check your provider's registered MAC and device settings.")
+                throw PortalProfileRejectedException()
         }
         /**
          * Handshakes the entered address first. Only when it proves not to be a
