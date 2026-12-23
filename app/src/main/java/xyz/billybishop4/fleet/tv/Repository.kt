@@ -195,6 +195,14 @@ class Repository(addons: List<Addon>, val http: Http = Http(), private val stalk
     /** Auth-only provider connectivity check (handshake + get_profile); no catalog is fetched. Deliberately not wrapped: the provider form's Test button must test exactly the account entered. */
     suspend fun probe(p: Provider) { withContext(Dispatchers.Default) { stalker.probe(p) } }
     /**
+     * Post-import identity verification: a fresh handshake + get_profile
+     * with exactly this profile's identity. Deliberately NOT wrapped in
+     * [stalkerOp] and never touches account state — no usage counting,
+     * no failure stamp or cooldown, no active-account change. It is a
+     * diagnostic the user explicitly confirmed, not an operation.
+     */
+    suspend fun verifyIdentity(p: Provider) { withContext(Dispatchers.Default) { stalker.verifyIdentity(p) } }
+    /**
      * Live playback link for [c]. With [refresh] (the playback-retry path)
      * the channel's current command is resolved through the private
      * channel fetch — the disk catalog cache — instead of a live catalog

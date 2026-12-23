@@ -36,9 +36,14 @@ class StalkerSessionTest {
         var ignoreDetailPaging = false
         /** Detail calls fabricate a new full page forever, with no reported total. */
         var endlessDetailPages = false
+        /** get_profile answers with this status (non-zero = the portal rejects the account/device). */
+        var profileStatus = 0
+        /** Every call fails at transport level, as an unreachable portal does. */
+        var unreachable = false
         val queries = CopyOnWriteArrayList<Map<String, String>>()
 
         override suspend fun text(url: String, method: String, timeout: Int, headers: Map<String, String>): String {
+            if (unreachable) throw java.io.IOException("unreachable")
             val params = url.substringAfter('?', "").split('&').filter { it.isNotEmpty() }.associate {
                 val parts = it.split('=', limit = 2)
                 URLDecoder.decode(parts[0], "UTF-8") to URLDecoder.decode(parts.getOrElse(1) { "" }, "UTF-8")
@@ -61,7 +66,7 @@ class StalkerSessionTest {
             if (alwaysAuthorizationFailed || tokenKilled) return if (padDeadText) "\uFEFFAuthorization failed.\n" else "Authorization failed."
             if (expireNext > 0) { expireNext--; throw HttpFailure(401) }
             val body = when (action) {
-                "get_profile" -> """{"id":42,"status":0}"""
+                "get_profile" -> """{"id":42,"status":$profileStatus}"""
                 "get_categories" -> """[{"id":"3","title":"Movies","alias":"movies"}]"""
                 "get_genres_by_category_alias" -> """[{"id":"*","title":"*"},{"id":"11","title":"Comedy"}]"""
                 "get_genres_by_category" -> """[{"id":"11","title":"Comedy"}]"""
@@ -473,5 +478,69 @@ class StalkerSessionTest {
         assertEquals("/media/41.mpg", request["cmd"])
         assertEquals("p:41:3", watch.title.id)
         assertEquals("http://cdn.example/media.mpg", watch.stream.url)
+    }
+
+    // Post-import identity verification: a fresh sign-in that must
+    // prove the portal accepts the mirrored identity without touching
+    // the live session cache or the re-authentication ladder.
+
+    @Test fun `verify signs in fresh even with a cached session and leaves the cache alone`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        val p = provider().copy(serialNumber = "SYNTHSERIAL01", deviceId = "AAAA1111BBBB2222")
+        client.probe(p)
+        assertEquals(1, portal.handshakes)
+        client.verifyIdentity(p)
+        // Fresh handshake despite the cached session: a cached probe
+        // would have made zero network calls and proved nothing.
+        assertEquals(2, portal.handshakes)
+        // The verify sign-in presented the mirrored identity.
+        val profile = portal.queries.last { it["action"] == "get_profile" }
+        assertEquals("SYNTHSERIAL01", profile["sn"])
+        assertEquals("AAAA1111BBBB2222", profile["device_id"])
+        // The cached session was neither evicted nor replaced: the
+        // next operation reuses it without another handshake.
+        client.probe(p)
+        assertEquals(2, portal.handshakes)
+    }
+
+    @Test fun `verify profile rejection is a single attempt`() = runBlocking {
+        val portal = FakePortal()
+        portal.profileStatus = 1
+        val (client, _) = client(portal)
+        try { client.verifyIdentity(provider()); fail("rejected profile verified") }
+        catch (e: PortalProfileRejectedException) { /* expected */ }
+        assertEquals(1, portal.handshakes)
+    }
+
+    @Test fun `verify dead token does not re-authenticate`() = runBlocking {
+        val portal = FakePortal()
+        portal.alwaysAuthorizationFailed = true
+        val (client, _) = client(portal)
+        try { client.verifyIdentity(provider()); fail("dead token verified") }
+        catch (e: PortalAuthFailedException) { /* expected */ }
+        // Exactly one handshake: no ladder, no second attempt.
+        assertEquals(1, portal.handshakes)
+    }
+
+    @Test fun `verify denial is reported, not acted on`() = runBlocking {
+        val portal = FakePortal()
+        portal.accessDenied = true
+        val (client, _) = client(portal)
+        try { client.verifyIdentity(provider()); fail("denied profile verified") }
+        catch (e: PortalDeniedException) { /* expected */ }
+        assertEquals(1, portal.handshakes)
+    }
+
+    @Test fun `verify unreachable and rate limited propagate as their types`() = runBlocking {
+        val portal = FakePortal()
+        val (client, _) = client(portal)
+        portal.unreachable = true
+        try { client.verifyIdentity(provider()); fail("unreachable portal verified") }
+        catch (e: java.io.IOException) { assertTrue(e !is UserMessage) }
+        portal.unreachable = false
+        portal.rateLimitHandshake = true
+        try { client.verifyIdentity(provider()); fail("rate-limited portal verified") }
+        catch (e: HttpFailure) { assertEquals(429, e.status) }
     }
 }

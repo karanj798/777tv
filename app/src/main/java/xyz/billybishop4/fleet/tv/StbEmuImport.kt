@@ -242,18 +242,29 @@ fun parseStbEmuBackupBytes(bytes: ByteArray): StbEmuImportParse {
 sealed interface StbEmuImportRow {
     val label: String
 
-    /** A profile that does not exist yet; [provider] is ready to save. */
-    data class New(val provider: Provider, override val label: String) : StbEmuImportRow
+    /**
+     * A profile that does not exist yet; [provider] is ready to save.
+     * [draft] is the parsed backup profile it came from, carried so
+     * the post-import consistency check can compare what was stored
+     * against the backup itself, not just our own intermediate.
+     */
+    data class New(
+        val provider: Provider,
+        val draft: StbEmuProfileDraft,
+        override val label: String,
+    ) : StbEmuImportRow
 
     /**
      * The same host+MAC already exists: [updated] replaces it in
      * place (same id, so current/active state, favorites, categories
      * and usage are preserved) with the mirrored identity.
      * [identityChanges] flags that a non-blank existing identity will
-     * change, so the preview never overwrites silently.
+     * change, so the preview never overwrites silently. [draft] is
+     * the parsed backup profile, for the consistency check.
      */
     data class Update(
         val updated: Provider,
+        val draft: StbEmuProfileDraft,
         val identityChanges: Boolean,
         override val label: String,
     ) : StbEmuImportRow
@@ -314,7 +325,7 @@ fun previewStbEmuImport(
             val named = if (draft.name.isBlank())
                 candidate.copy(name = importAccountName(candidate.url, candidate.mac, takenNames))
             else candidate.also { takenNames += it.name }
-            rows += StbEmuImportRow.New(named, "New profile — ${named.name} (${host ?: "portal"})")
+            rows += StbEmuImportRow.New(named, draft, "New profile — ${named.name} (${host ?: "portal"})")
         } else {
             val updated = try {
                 validatedPortal(
@@ -347,7 +358,7 @@ fun previewStbEmuImport(
             ).any { (before, after) -> before.isNotBlank() && before != after }
             val note = if (identityChanges) "device identity will change to match StbEmu"
                 else "device identity will be copied from StbEmu"
-            rows += StbEmuImportRow.Update(updated, identityChanges,
+            rows += StbEmuImportRow.Update(updated, draft, identityChanges,
                 "Update existing profile — ${updated.name} ($note)")
         }
     }

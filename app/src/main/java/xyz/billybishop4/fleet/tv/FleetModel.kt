@@ -722,6 +722,9 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
     /** The StbEmu import preview awaiting the user's Import tap, and the plain-language status/report beside it. */
     var stbEmuPreview by state<StbEmuImportPreview?>(null); private set
     var stbEmuStatus by state<String?>(null); private set
+    /** The post-import consistency report (read-back + wire-identity verdicts, opt-in Verify per profile); built by [importStbEmu], cleared by the next preview. */
+    var stbEmuReport by state<StbEmuImportReport?>(null); private set
+    private var stbEmuVerifyJob: Job? = null
     /** The parsed backup behind the preview, kept in memory only so Import can re-classify against the then-current profiles; cleared with the preview. */
     private var stbEmuParse: StbEmuImportParse? = null
 
@@ -738,12 +741,17 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         if (providerStorageError) {
             stbEmuPreview = null
             stbEmuStatus = "Saved providers could not be decrypted. Reset provider storage in Settings before adding a provider."
+            stbEmuVerifyJob?.cancel(); stbEmuVerifyJob = null
+            stbEmuReport = null
             return
         }
         val preview = previewStbEmuImport(parse, providers) { UUID.randomUUID().toString() }
         stbEmuParse = parse
         stbEmuPreview = preview
         stbEmuStatus = preview.fatal
+        // A new preview supersedes the previous import's report.
+        stbEmuVerifyJob?.cancel(); stbEmuVerifyJob = null
+        stbEmuReport = null
     }
 
     /** A plain-language acquisition failure (no backup found, picker cancelled): shown beside the import section, preview untouched. */
@@ -759,7 +767,10 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
      * are preserved), new profiles join their hostname group. The
      * current profile and group active accounts never change, except
      * the first-profile bootstrap when the app had no profiles at
-     * all. No network calls: Test connection is the user's next step.
+     * all. No network calls. The consistency report is built here:
+     * each applied profile is re-read from storage and checked
+     * against the backup (read-back + wire identity); the functional
+     * sign-in check is the user's opt-in Verify tap.
      */
     fun importStbEmu() {
         if (stbEmuPreview == null) return
@@ -797,6 +808,8 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
         })
         if (!hadProfiles) added.firstOrNull()?.let { currentProfileId = it.provider.id }
         stbEmuPreview = null; stbEmuParse = null
+        stbEmuReport = buildStbEmuReport(preview,
+            (added.map { it.provider.id } + changed.map { it.updated.id }).toSet())
         stbEmuStatus = buildString {
             append("Imported from StbEmu: ")
             append(if (added.size == 1) "1 new profile" else "${added.size} new profiles")
@@ -808,6 +821,75 @@ class FleetModel(application: Application) : AndroidViewModel(application) {
                 .takeIf { it.isNotEmpty() }
                 ?.let { append('\n').append(it.joinToString(", ")) }
         }
+    }
+    /**
+     * The consistency report for an applied import: every applied
+     * profile is re-read from storage (a fresh decrypt round-trip,
+     * not the in-memory list) and checked against its backup draft.
+     * Null when nothing was applied. A failed re-read is reported as
+     * unchecked, never upgraded to verified.
+     */
+    private fun buildStbEmuReport(preview: StbEmuImportPreview, appliedIds: Set<String>): StbEmuImportReport? {
+        val rows = preview.rows.filter { row ->
+            when (row) {
+                is StbEmuImportRow.New -> row.provider.id in appliedIds
+                is StbEmuImportRow.Update -> row.updated.id in appliedIds
+                is StbEmuImportRow.Skip -> false
+            }
+        }
+        if (rows.isEmpty()) return null
+        val readBack = store.providers().getOrNull()
+        val entries = rows.map { row ->
+            val (expected, draft) = when (row) {
+                is StbEmuImportRow.New -> row.provider to row.draft
+                is StbEmuImportRow.Update -> row.updated to row.draft
+                is StbEmuImportRow.Skip -> error("Skip rows are filtered out above")
+            }
+            val stored = readBack?.firstOrNull { it.id == expected.id }
+            val verdict = when {
+                readBack == null -> "Couldn't re-read saved profiles to check them."
+                stored == null -> "Couldn't find this profile after saving."
+                else -> stbEmuConsistencyVerdict(checkStbEmuConsistency(stored, expected, draft))
+            }
+            StbEmuReportEntry(expected.id, expected.name, verdict)
+        }
+        return StbEmuImportReport(UUID.randomUUID().toString(), entries)
+    }
+
+    /**
+     * The opt-in functional check for one report entry: a fresh
+     * sign-in with the imported identity (the screen warns first —
+     * it takes over the device session). One verify at a time; the
+     * outcome is reported in the entry and acted on nowhere: no
+     * failover accounting, no active/current changes.
+     */
+    fun verifyImportedProfile(profileId: String) {
+        val report = stbEmuReport ?: return
+        if (report.entries.any { it.verify is StbEmuVerifyState.Running }) return
+        if (report.entries.none { it.profileId == profileId }) return
+        val provider = providers.firstOrNull { it.id == profileId }
+        if (provider == null) {
+            updateStbEmuVerify(report.id, profileId,
+                StbEmuVerifyState.Done("This profile no longer exists."))
+            return
+        }
+        updateStbEmuVerify(report.id, profileId, StbEmuVerifyState.Running)
+        stbEmuVerifyJob = viewModelScope.launch {
+            val outcome = try { repository.verifyIdentity(provider); null }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { e }
+            updateStbEmuVerify(report.id, profileId,
+                StbEmuVerifyState.Done(stbEmuVerifyOutcomeText(outcome)))
+        }
+    }
+
+    /** Writes a verify state into the report it belongs to; a superseded report drops late results. */
+    private fun updateStbEmuVerify(reportId: String, profileId: String, verify: StbEmuVerifyState) {
+        val report = stbEmuReport ?: return
+        if (report.id != reportId) return
+        stbEmuReport = report.copy(entries = report.entries.map {
+            if (it.profileId == profileId) it.copy(verify = verify) else it
+        })
     }
     fun clearHistory() { store.clearHistory(); progress = emptyList() }
     fun resetProviders() {
