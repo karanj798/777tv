@@ -535,4 +535,53 @@ which blocks the 1.1.9 path he will actually use.
 
 ## Outcome
 
-Gate cleared via static analysis; implementation in progress per Karan's direction ("Once that investigation is done impl change w asdf"). Outcome to be filled on ship.
+**Shipped 2026-12-22, main @3a29f6d** (merge of
+feature/stbemu-settings-import), dev3 release asset replaced,
+APK GATE: PASS. Change label: feature: import profiles from StbEmu
+backup (mirror device identity) + profile-rejection failover
+classification.
+
+- Classification fix (§7a) shipped first as its own commit
+  (617688e): `get_profile` rejection (`status != 0` / `blocked != 0`)
+  is denial-class via `PortalProfileRejectedException` (extends
+  `PortalDeniedException`, message byte-identical) — immediate
+  sibling selection + failure stamp. Failover spec amended
+  (Amendment 6 in `~/workspace/777tv-account-failover-SPEC.md`).
+- Import (802891f + review fix rounds 77efa53, 2b0b142): pure
+  `StbEmuImport.kt` parser for the 1.1.9 ZIP/`profiles.json` schema
+  (§1b) and tolerant standalone-JSON variant; in-memory unzip with
+  archive/entry/total caps enforced while reading; scan of storage
+  root + Download, newest wins; legacy `READ_EXTERNAL_STORAGE`
+  capped `maxSdkVersion=32`, requested in context; SAF picker where
+  one resolves; paste-text fallback. Preview → one Import button →
+  report; host+MAC match updates identity in place (same id, state
+  preserved), with a plain warning when a non-blank identity will
+  change; no match creates a new profile in its hostname group;
+  current/active never change except first-profile bootstrap.
+  Entry points: Add-profile form section beside bulk import, and
+  Manage Profiles button → own screen. Device-identity labels lost
+  the bare "(optional)" for the copy-from-StbEmu hint.
+- Reviews: @code-reviewer and @security-reviewer passes (security
+  on credential-file handling, zip safety, logging, fixture
+  hygiene). Fix round: background-thread scan, re-classification at
+  Import time against current profiles, name control-char hygiene,
+  late-result preview guard. Delta re-review clean.
+- Tests: full pure-JVM suite 355 run, 46 failures — the
+  environmental MockWebServer/JVM-TCP baseline, set-identical to
+  the previous ship (332 run). New: 20 `StbEmuImportTest` (synthetic
+  fixtures) + 3 classification tests.
+- APK: `~/workspace/777tv-0.14.1-dev.apk`, 6,506,152 bytes,
+  SHA-256 bd9e00235b7aab29f02a58dd93b86de3f57b54557c433924c65fd6b5258de40b.
+  Manual assembly (dex swap into the reference APK; the new
+  permission was added by patching the binary manifest — aapt2
+  xmltree diff shows only the added uses-permission element).
+  Defined-class parity vs previous APK: 0 removed, 36 added (all
+  feature classes). Release v0.14.1-dev3 asset replaced and
+  size-verified (6,506,152); notes appended.
+- Identity auto-generation (§7b) remains deferred, not built.
+- TV check still owed (behavioral gate): save in StbEmu → import in
+  777tv → preview shows update → identity fields populated → theft
+  test re-run (StbEmu login should produce a clean hop to the
+  sibling with toast, StbEmu keeps playing). Acquisition on Karan's
+  hardware (read-side storage grant vs picker) is the open
+  uncertainty; LAN phone-upload phase 2 only if the scan fails.
