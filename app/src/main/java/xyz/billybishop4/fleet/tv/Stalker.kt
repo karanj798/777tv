@@ -160,6 +160,15 @@ private fun classifyBareBody(normalized: String): BareBody {
 private const val REPLY_SNIPPET_CHARS = 120
 
 /**
+ * The marker [replySnippet] prefixes its quote with. Shared so the
+ * post-import consistency report can strip the snippet by the exact
+ * same string the producer emits — if the format ever changes, the
+ * strip and its pinning test move with it instead of silently
+ * stopping matching.
+ */
+internal const val REPLY_SNIPPET_MARKER = " Reply begins: \""
+
+/**
  * A short, sanitized quote of an unexpected portal reply for the
  * invalid-response error, so the next unrecognized shape self-reports
  * instead of needing another blind classification round. Control and
@@ -178,7 +187,7 @@ private fun replySnippet(normalizedBody: String): String {
             }
         }
     }.trim().take(REPLY_SNIPPET_CHARS).dropLastWhile { it.isHighSurrogate() }
-    return if (cleaned.isEmpty()) "" else " Reply begins: \"$cleaned\""
+    return if (cleaned.isEmpty()) "" else "$REPLY_SNIPPET_MARKER$cleaned\""
 }
 
 /**

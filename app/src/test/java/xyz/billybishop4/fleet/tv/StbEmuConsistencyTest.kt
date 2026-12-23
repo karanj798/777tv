@@ -199,8 +199,8 @@ class StbEmuConsistencyTest {
         // raw portal body; an echoing portal could put imported
         // identity values in it. The report must never show it.
         val outcome = stbEmuVerifyOutcomeText(UserMessage(
-            "The portal returned an invalid response. Check the portal address. " +
-                "Reply begins: \"sn=SYNTHSERIAL01 device_id=AAAA1111BBBB2222\""))
+            "The portal returned an invalid response. Check the portal address." +
+                REPLY_SNIPPET_MARKER + "sn=SYNTHSERIAL01 device_id=AAAA1111BBBB2222\""))
         assertEquals("The portal returned an invalid response. Check the portal address.", outcome)
         assertFalse(outcome.contains("SYNTHSERIAL01"))
         assertFalse(outcome.contains("Reply begins"))

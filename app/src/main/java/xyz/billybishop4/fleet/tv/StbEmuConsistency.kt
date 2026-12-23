@@ -151,7 +151,7 @@ fun stbEmuVerifyOutcomeText(error: Exception?): String = when (error) {
     // report names fields only, and an echoing portal body could
     // carry imported identity values back into it.
     is UserMessage -> error.message.orEmpty()
-        .substringBefore(" Reply begins: \"").trim()
+        .substringBefore(REPLY_SNIPPET_MARKER).trim()
         .ifBlank { "Couldn't verify this profile. Try again." }
     else -> "Couldn't reach the portal. Check the connection and try again."
 }
