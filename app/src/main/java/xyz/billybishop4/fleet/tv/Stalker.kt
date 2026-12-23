@@ -160,6 +160,15 @@ private fun classifyBareBody(normalized: String): BareBody {
 private const val REPLY_SNIPPET_CHARS = 120
 
 /**
+ * The marker [replySnippet] prefixes its quote with. Shared so the
+ * post-import consistency report can strip the snippet by the exact
+ * same string the producer emits — if the format ever changes, the
+ * strip and its pinning test move with it instead of silently
+ * stopping matching.
+ */
+internal const val REPLY_SNIPPET_MARKER = " Reply begins: \""
+
+/**
  * A short, sanitized quote of an unexpected portal reply for the
  * invalid-response error, so the next unrecognized shape self-reports
  * instead of needing another blind classification round. Control and
@@ -178,8 +187,23 @@ private fun replySnippet(normalizedBody: String): String {
             }
         }
     }.trim().take(REPLY_SNIPPET_CHARS).dropLastWhile { it.isHighSurrogate() }
-    return if (cleaned.isEmpty()) "" else " Reply begins: \"$cleaned\""
+    return if (cleaned.isEmpty()) "" else "$REPLY_SNIPPET_MARKER$cleaned\""
 }
+
+/**
+ * The device-identity parameters a profile presents in `get_profile`
+ * (and, for device_id/device_id2, in `do_auth`): trimmed, non-blank
+ * values only, exactly as sent on the wire (the session's provider
+ * has already been through [validatedPortal], which trims; trimming
+ * here too makes the map exact for any profile). The single
+ * construction site — the session sends this map and the post-import
+ * consistency check compares against it, so the two can never drift.
+ */
+internal fun wireIdentity(p: Provider): Map<String, String> = mapOf(
+    "sn" to p.serialNumber.trim(), "device_id" to p.deviceId.trim(),
+    "device_id2" to p.deviceId2.trim(), "signature" to p.signature.trim(),
+    "hw_version_2" to p.hwVersion2.trim(), "pin" to p.pin.trim(),
+).filterValues { it.isNotEmpty() }
 
 /**
  * Portal operations share one authenticated session per provider, cached in
@@ -274,6 +298,24 @@ class StalkerClient(
     }
     /** Auth-only connectivity check: one empty session operation, so session creation performs exactly handshake + get_profile. */
     suspend fun probe(provider: Provider) { session(provider) { } }
+    /**
+     * Diagnostic identity verification: a FRESH handshake + get_profile
+     * with [provider]'s identity, exactly once. Unlike [probe] this
+     * never reuses a cached session (a cached probe makes zero network
+     * calls and proves nothing), and the fresh session is never put in
+     * the cache, so the live session for the active account is neither
+     * reused nor evicted. Single attempt: no re-authentication ladder —
+     * a rejected token surfaces as [PortalAuthFailedException], a
+     * rejected account/device as [PortalDeniedException]; outcomes are
+     * for the caller to report, never acted on here. Signing in as
+     * this device takes over its portal session (one device record,
+     * one token), so callers must warn the user first.
+     */
+    suspend fun verifyIdentity(provider: Provider) = operations.withLock {
+        val p = validatedPortal(provider)
+        try { Session(p).authenticate() }
+        catch (_: ExpiredPortal) { throw PortalAuthFailedException() }
+    }
     suspend fun watch(provider: Provider, channel: Channel, deferReauth: Boolean = false): Watch = session(provider, deferReauth) {
         val response = call("itv", "create_link", mapOf("cmd" to channel.command, "series" to "0", "forced_storage" to "undefined", "disable_ad" to "0", "download" to "0") +
             provider.pin.takeIf { it.isNotBlank() }?.let { mapOf("pin" to it) }.orEmpty())
@@ -444,8 +486,7 @@ class StalkerClient(
                 catch (e: Exception) { null }
             return discoveryAddresses(p.url, resolved).drop(1)
         }
-        private fun identity() = mapOf("sn" to p.serialNumber, "device_id" to p.deviceId, "device_id2" to p.deviceId2, "signature" to p.signature,
-            "hw_version_2" to p.hwVersion2, "pin" to p.pin).filterValues { it.isNotBlank() }
+        private fun identity() = wireIdentity(p)
         private suspend fun profile(second: Boolean): JSONObject {
             val args = mapOf("stb_type" to p.stbType, "hd" to "1", "num_banks" to "1", "image_version" to p.imageVersion.ifBlank { "216" }, "hw_version" to p.hwVersion.ifBlank { "1.7-BD-00" },
                 "ver" to p.version.ifBlank { "ImageDescription: 0.2.16-250; PORTAL version: 4.9.9; API Version: JS API version: 328; STB API version: 134; Player Engine version: 0x566" },

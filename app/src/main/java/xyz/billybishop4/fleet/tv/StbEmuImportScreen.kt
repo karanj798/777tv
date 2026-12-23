@@ -4,9 +4,11 @@ import android.os.Parcelable
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 
 /**
  * The "Import from StbEmu" section, shared by the Add-profile form
@@ -31,6 +33,10 @@ internal class StbEmuImportSection(private val a: MainActivity) {
         m.importStbEmu(); update()
     }.apply { textSize = 16f; visibility = View.GONE }
     private var shownPreview: StbEmuImportPreview? = null
+    private val reportBox = a.column()
+    /** The report currently rendered; rows rebuild only for a new report id, verify updates mutate in place. */
+    private var shownReportId: String? = null
+    private val reportViews = mutableMapOf<String, Pair<Button, TextView>>()
     private var closed = false
 
     /** The hosting screen is gone: late scan/picker results must not resurrect a preview. */
@@ -64,7 +70,8 @@ internal class StbEmuImportSection(private val a: MainActivity) {
         view.add(buttons); view.gap(12)
         view.add(previewBox)
         view.add(importButton, width = -2); view.gap(10)
-        view.add(status); view.gap(16)
+        view.add(status); view.gap(10)
+        view.add(reportBox); view.gap(16)
         buildPaste()
     }
 
@@ -168,6 +175,83 @@ internal class StbEmuImportSection(private val a: MainActivity) {
         val message = m.stbEmuStatus.orEmpty()
         status.text = message
         status.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
+        updateReport()
+    }
+
+    /**
+     * Renders the post-import consistency report: one verdict line and
+     * one Verify button per imported profile. Rows rebuild only when
+     * a new import's report arrives; verify-state changes mutate the
+     * entry's views in place so D-pad focus is never stolen while a
+     * check runs. Verify always warns first — signing in as the
+     * mirrored device takes over its portal session.
+     */
+    private fun updateReport() {
+        val report = m.stbEmuReport
+        if (report?.id != shownReportId) {
+            shownReportId = report?.id
+            reportViews.clear()
+            reportBox.removeAllViews()
+            if (report != null && report.entries.isNotEmpty()) {
+                reportBox.add(a.text("Consistency check:", 16f, bold = true)); reportBox.gap(4)
+                reportBox.add(a.text(
+                    "Verify now signs in to the portal as this device to prove the identity works.",
+                    15f, MUTED)); reportBox.gap(8)
+                for (entry in report.entries) {
+                    reportBox.add(a.text("${entry.name} — ${entry.verdict}", 16f).apply {
+                        setPadding(a.dp(4), a.dp(6), a.dp(4), a.dp(6))
+                    })
+                    val verifyButton = a.action("Verify now", "Verify ${entry.name} with the portal now") {
+                        // One verify at a time (the model also guards);
+                        // the button stays enabled and focusable while
+                        // running so D-pad focus is never dropped.
+                        val running = m.stbEmuReport?.entries
+                            ?.any { it.verify is StbEmuVerifyState.Running } == true
+                        if (!running) a.confirm(
+                            "Checking signs in as this device and takes over its session. " +
+                                "If StbEmu is using this account, it may need to reconnect.",
+                            "Verify now",
+                        ) { m.verifyImportedProfile(entry.profileId) }
+                    }.apply { textSize = 16f }
+                    val verifyResult = a.text("", 15f, MUTED).apply {
+                        visibility = View.GONE
+                        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                        setPadding(a.dp(4), a.dp(2), a.dp(4), a.dp(6))
+                    }
+                    reportViews[entry.profileId] = verifyButton to verifyResult
+                    val buttonRow = a.row()
+                    buttonRow.button(verifyButton)
+                    reportBox.add(buttonRow)
+                    reportBox.add(verifyResult)
+                    reportBox.gap(6)
+                }
+                // The Import button just hid itself; land focus on the
+                // first Verify button instead of stranding the remote.
+                val current = a.currentFocus
+                if (current == null || current == importButton)
+                    reportViews.values.firstOrNull()?.first?.requestFocus()
+            }
+        }
+        if (report == null) return
+        for (entry in report.entries) {
+            val (button, result) = reportViews[entry.profileId] ?: continue
+            when (val verify = entry.verify) {
+                is StbEmuVerifyState.NotRun -> {
+                    button.text = "Verify now"
+                    result.visibility = View.GONE
+                }
+                is StbEmuVerifyState.Running -> {
+                    button.text = "Checking…"
+                    result.text = "Signing in as this device…"
+                    result.visibility = View.VISIBLE
+                }
+                is StbEmuVerifyState.Done -> {
+                    button.text = "Verify now"
+                    result.text = verify.message
+                    result.visibility = View.VISIBLE
+                }
+            }
+        }
     }
 
     fun focusTarget(): View? = view.findTag("button:Find my StbEmu backup on this TV")
