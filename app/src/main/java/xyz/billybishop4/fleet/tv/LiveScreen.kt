@@ -76,11 +76,14 @@ internal class ChannelsScreen(private val a: MainActivity, private val provider:
             isSelected = groupSelected(item)
             // The favorites group carries the vector star, tinted like the label.
             if (item.favorite) {
-                val star = a.appIcon("star-filled").apply { setBounds(0, 0, a.dp(15), a.dp(15)) }
                 val theme = ThemeState.current
-                compoundDrawableTintList = android.content.res.ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
-                    intArrayOf(theme.focusText, theme.focusText, theme.text))
+                // Tint the icon itself: TextView.compoundDrawableTintList is API 23+.
+                val star = a.appIcon("star-filled").apply {
+                    setTintList(android.content.res.ColorStateList(
+                        arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                        intArrayOf(theme.focusText, theme.focusText, theme.text)))
+                    setBounds(0, 0, a.dp(15), a.dp(15))
+                }
                 setCompoundDrawablesRelative(star, null, null, null)
             } else setCompoundDrawablesRelative(null, null, null, null)
             setOnClickListener { activateGroup(item, this) }

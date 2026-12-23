@@ -74,7 +74,11 @@ internal class PlayerControls(
             ClipDrawable(line(0x66FFFFFF), Gravity.LEFT, ClipDrawable.HORIZONTAL),
             ClipDrawable(line(ThemeState.current.seekProgress), Gravity.LEFT, ClipDrawable.HORIZONTAL))).apply {
             setId(0, android.R.id.background); setId(1, android.R.id.secondaryProgress); setId(2, android.R.id.progress)
-            for (index in 0..2) { setLayerHeight(index, a.dp(2)); setLayerGravity(index, Gravity.CENTER_VERTICAL) }
+            // setLayerHeight/setLayerGravity are API 23+; pre-23 the line
+            // renders full-height (cosmetic only).
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                for (index in 0..2) { setLayerHeight(index, a.dp(2)); setLayerGravity(index, Gravity.CENTER_VERTICAL) }
+            }
         }
         fun dot(size: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(WHITE); setSize(a.dp(size), a.dp(size)) }
         thumb = StateListDrawable().apply {

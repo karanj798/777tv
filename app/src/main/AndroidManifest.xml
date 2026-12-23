@@ -9,7 +9,11 @@
          picker instead; the permission is not declared there. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
-    <uses-feature android:name="android.software.leanback" android:required="true" />
+    <!-- Fire TV is not Android TV and may not declare the leanback
+         feature; required=false keeps sideload/store install working
+         there. LEANBACK_LAUNCHER + banner below keep launcher
+         visibility. Nothing in the app uses Leanback APIs. -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <application android:label="777tv" android:icon="@drawable/fleet_icon" android:hardwareAccelerated="true"
         android:banner="@drawable/tv_banner" android:theme="@style/AppTheme"

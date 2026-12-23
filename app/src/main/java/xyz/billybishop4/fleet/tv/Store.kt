@@ -1,18 +1,29 @@
 package xyz.billybishop4.fleet.tv
 
 import android.content.Context
+import android.os.Build
+import android.security.KeyPairGeneratorSpec
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.math.BigInteger
+import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.PublicKey
+import java.security.SecureRandom
+import java.util.Date
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import javax.security.auth.x500.X500Principal
 import org.json.JSONArray
 import org.json.JSONObject
 
 class Store(context: Context) : ActiveAccountStore {
+    private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("fleet-tv", Context.MODE_PRIVATE)
     private val filesDir = context.filesDir
     private var progressSource:String?=null
@@ -106,12 +117,59 @@ class Store(context: Context) : ActiveAccountStore {
         }).toString()
         prefs.edit().putString("progress",raw).apply();progressSource=raw;progressEntries=entries
     }
+    private val legacyKeys = HashMap<String, SecretKey>()
     private fun key(alias:String="fleet-tv-providers"): SecretKey {
+        // AndroidKeyStore symmetric keys (KeyGenParameterSpec) are API 23+.
+        // On API 22 (Fire OS 5) an RSA keypair in the keystore wraps a
+        // random AES-256 key instead; the encrypted blob format above
+        // this layer is identical either way.
+        if (Build.VERSION.SDK_INT < 23) return legacyKey(alias)
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         return (ks.getKey(alias, null) as? SecretKey) ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
             init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         }.generateKey()
+    }
+    @Suppress("DEPRECATION")
+    @Synchronized
+    private fun legacyKey(alias: String): SecretKey = legacyKeys.getOrPut(alias) {
+        val rsaAlias = "$alias-rsa"
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        var entry = ks.getEntry(rsaAlias, null) as? KeyStore.PrivateKeyEntry
+        if (entry == null) {
+            val start = Date()
+            val end = Date(start.time + 25L * 365 * 24 * 60 * 60 * 1000)
+            KeyPairGenerator.getInstance("RSA", "AndroidKeyStore").apply {
+                initialize(KeyPairGeneratorSpec.Builder(appContext)
+                    .setAlias(rsaAlias)
+                    .setSubject(X500Principal("CN=$rsaAlias"))
+                    .setSerialNumber(BigInteger.ONE)
+                    .setKeySize(2048)
+                    .setStartDate(start).setEndDate(end)
+                    .build())
+            }.generateKeyPair()
+            entry = ks.getEntry(rsaAlias, null) as KeyStore.PrivateKeyEntry
+        }
+        val wrappedPref = "wrapped-key-$alias"
+        val wrapped = prefs.getString(wrappedPref, null)
+        val raw = if (wrapped != null) {
+            unwrapAesKey(entry.privateKey, Base64.decode(wrapped, Base64.NO_WRAP))
+        } else {
+            val generated = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            prefs.edit().putString(wrappedPref,
+                Base64.encodeToString(wrapAesKey(entry.certificate.publicKey, generated), Base64.NO_WRAP)).apply()
+            generated
+        }
+        require(raw.size == 32) { "wrapped key has unexpected length" }
+        SecretKeySpec(raw, "AES")
+    }
+    @Synchronized
+    private fun deleteKey(alias: String) {
+        KeyStore.getInstance("AndroidKeyStore").apply {
+            load(null); deleteEntry(alias); deleteEntry("$alias-rsa")
+        }
+        legacyKeys.remove(alias)
+        prefs.edit().remove("wrapped-key-$alias").apply()
     }
     fun providers(): Result<List<Provider>> = runCatching {
         val blob = prefs.getString("providers-encrypted", null) ?: return@runCatching emptyList()
@@ -134,7 +192,7 @@ class Store(context: Context) : ActiveAccountStore {
         prefs.edit().putString("providers-encrypted", blob).apply()
     }
     fun resetProviders() {
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("fleet-tv-providers") }
+        deleteKey("fleet-tv-providers")
         prefs.edit().remove("providers-encrypted").remove("hidden-channel-categories").remove("hidden-vod-categories").remove("hidden-vod-categories-by-group").remove("active-provider-by-host").remove("account-usage").remove("current-profile-id").apply()
         stalkerCatalogCache().clearAll()
     }
@@ -158,7 +216,17 @@ class Store(context: Context) : ActiveAccountStore {
         prefs.edit().putString("addons-encrypted",blob).apply()
     }
     fun resetAddons() {
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null);deleteEntry("fleet-tv-addons") }
+        deleteKey("fleet-tv-addons")
         prefs.edit().remove("addons-encrypted").apply()
     }
 }
+
+/** RSA-wraps a raw AES key for storage (pre-API 23 keystore pattern). */
+internal fun wrapAesKey(publicKey: PublicKey, rawKey: ByteArray): ByteArray =
+    Cipher.getInstance("RSA/ECB/PKCS1Padding").apply { init(Cipher.ENCRYPT_MODE, publicKey) }
+        .doFinal(rawKey)
+
+/** Unwraps a raw AES key wrapped by [wrapAesKey]. */
+internal fun unwrapAesKey(privateKey: PrivateKey, wrapped: ByteArray): ByteArray =
+    Cipher.getInstance("RSA/ECB/PKCS1Padding").apply { init(Cipher.DECRYPT_MODE, privateKey) }
+        .doFinal(wrapped)

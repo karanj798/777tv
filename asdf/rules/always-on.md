@@ -40,8 +40,11 @@ Use generated media and Stalker fixtures for tests instead of real accounts.
 
 ## Platform floor
 
-- Minimum Android 7.0 / API 24. Do not raise it casually; it is a product
-  decision.
+- Minimum Android 5.1 / API 22 (lowered from API 24 on 2026-12-23 for
+  Karan's Fire OS 5 TV; see asdf/plans/minsdk-22-fireos5.md). Do not
+  raise it casually; it is a product decision. Note dependency floors:
+  core >=1.18, savedstate >=1.4 and emoji2 1.7 declare API 23-24 and
+  would silently re-raise the floor if pulled in.
 - Kotlin only for new code.
 
 ## Change discipline

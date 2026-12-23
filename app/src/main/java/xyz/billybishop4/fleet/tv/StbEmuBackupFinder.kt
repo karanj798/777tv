@@ -30,7 +30,10 @@ import java.io.InputStream
 internal fun stbEmuStoragePermissionApplies(): Boolean = Build.VERSION.SDK_INT <= 32
 
 internal fun stbEmuStoragePermissionGranted(context: Context): Boolean =
-    context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    // Pre-API 23 the permission is install-time granted and
+    // Context.checkSelfPermission does not exist yet.
+    Build.VERSION.SDK_INT < 23 ||
+        context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
 /** Candidate backup files in both known locations, newest first. Unreadable directories simply yield nothing. */
 internal fun stbEmuBackupCandidates(): List<File> {
